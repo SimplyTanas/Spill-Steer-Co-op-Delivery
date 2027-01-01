@@ -1,6 +1,8 @@
 --!strict
 -- ServerScriptService/VehicleServer.server.luau
--- Manages 2-seat DeliveryBike seating, network ownership, HingeConstraint drive/steer, Horn, and Reset Upright.
+-- Realistic arcade motorbike physics: longitudinal torque curve + aero drag + lateral tire grip/drift,
+-- front/rear raycast suspension compression, puddle hydroplaning, centripetal banking lean,
+-- acceleration squat/dive pitch, 3D Horn AudioEmitter, and Reset Upright.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -29,45 +31,65 @@ local hornPlayer = chassis:WaitForChild("HornPlayer") :: AudioPlayer
 local driveVel = chassis:FindFirstChild("DrivePlaneVelocity") :: LinearVelocity?
 local steerAng = chassis:FindFirstChild("SteerAngularVelocity") :: AngularVelocity?
 
-local currentForwardSpeed = 0
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.IgnoreWater = false
+
+local vForward = 0
+local vLateral = 0
+local prevVForward = 0
+local smoothedLeanRad = 0
+local smoothedPitchRad = 0
+local lastYawRate = 0
 local lastHornTime = 0
 local lastResetTime = 0
 local lastResetByPlayer: { [number]: number } = {}
 local HORN_COOLDOWN = 0.25
 local RESET_COOLDOWN = 1.0
 
-local function updateSoloMode()
-	local count = #Players:GetPlayers()
-	gameState:SetAttribute(NetContract.GameStateAttributes.SoloModeActive, count <= 1)
+local function refreshRayFilter()
+	local exclude: { Instance } = { bike }
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p.Character then
+			table.insert(exclude, p.Character)
+		end
+	end
+	rayParams.FilterDescendantsInstances = exclude
 end
 
-Players.PlayerAdded:Connect(updateSoloMode)
-Players.PlayerRemoving:Connect(function(player)
-	lastResetByPlayer[player.UserId] = nil
+local function updateSoloMode()
+	gameState:SetAttribute(NetContract.GameStateAttributes.SoloModeActive, #Players:GetPlayers() <= 1)
+	refreshRayFilter()
+end
+
+Players.PlayerAdded:Connect(function(p)
+	p.CharacterAdded:Connect(function()
+		task.defer(refreshRayFilter)
+	end)
+	updateSoloMode()
+end)
+Players.PlayerRemoving:Connect(function(p)
+	lastResetByPlayer[p.UserId] = nil
 	task.defer(updateSoloMode)
 end)
 updateSoloMode()
 
 local function getPlayerFromHumanoid(hum: Humanoid?): Player?
-	if not hum or not hum.Parent then
-		return nil
-	end
+	if not hum or not hum.Parent then return nil end
 	return Players:GetPlayerFromCharacter(hum.Parent)
 end
 
 local function onDriverOccupantChanged()
 	local driverPlayer = getPlayerFromHumanoid(driverSeat.Occupant)
-	local uid = if driverPlayer then driverPlayer.UserId else 0
-	bike:SetAttribute(NetContract.BikeAttributes.DriverUserId, uid)
-	pcall(function()
-		chassis:SetNetworkOwner(driverPlayer)
-	end)
+	bike:SetAttribute(NetContract.BikeAttributes.DriverUserId, if driverPlayer then driverPlayer.UserId else 0)
+	pcall(function() chassis:SetNetworkOwner(driverPlayer) end)
+	refreshRayFilter()
 end
 
 local function onPassengerOccupantChanged()
 	local passengerPlayer = getPlayerFromHumanoid(passengerSeat.Occupant)
-	local uid = if passengerPlayer then passengerPlayer.UserId else 0
-	bike:SetAttribute(NetContract.BikeAttributes.PassengerUserId, uid)
+	bike:SetAttribute(NetContract.BikeAttributes.PassengerUserId, if passengerPlayer then passengerPlayer.UserId else 0)
+	refreshRayFilter()
 end
 
 driverSeat:GetPropertyChangedSignal("Occupant"):Connect(onDriverOccupantChanged)
@@ -75,156 +97,210 @@ passengerSeat:GetPropertyChangedSignal("Occupant"):Connect(onPassengerOccupantCh
 onDriverOccupantChanged()
 onPassengerOccupantChanged()
 
--- Ensure bike attributes have canonical defaults
 for attrKey, defaultVal in pairs(NetContract.BikeDefaults) do
-	if bike:GetAttribute(attrKey) == nil then
-		bike:SetAttribute(attrKey, defaultVal)
-	end
+	if bike:GetAttribute(attrKey) == nil then bike:SetAttribute(attrKey, defaultVal) end
 end
+bike:SetAttribute("BikeLean", 0)
+bike:SetAttribute("BikePitch", 0)
+bike:SetAttribute("WheelCompressionF", 0)
+bike:SetAttribute("WheelCompressionR", 0)
+bike:SetAttribute("OnPuddle", false)
+bike:SetAttribute("LongAccel", 0)
+bike:SetAttribute("LatAccel", 0)
 
--- Driver Horn remote (modern Audio API: AudioPlayer -> Wire -> AudioEmitter)
 remotes.DriverHorn.OnServerEvent:Connect(function(player: Player, payload: any)
-	if type(payload) ~= "table" or type(payload.active) ~= "boolean" then
-		return
-	end
+	if type(payload) ~= "table" or type(payload.active) ~= "boolean" then return end
 	local soloActive = gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true
 	local driverUid = bike:GetAttribute(NetContract.BikeAttributes.DriverUserId) or 0
-	if not soloActive and driverUid ~= 0 and player.UserId ~= driverUid then
-		return
-	end
-
+	if not soloActive and driverUid ~= 0 and player.UserId ~= driverUid then return end
 	if payload.active then
 		local now = os.clock()
-		if now - lastHornTime < HORN_COOLDOWN then
-			return
-		end
+		if now - lastHornTime < HORN_COOLDOWN then return end
 		lastHornTime = now
-		pcall(function()
-			hornPlayer.TimePosition = 0
-			hornPlayer:Play()
-		end)
+		pcall(function() hornPlayer.TimePosition = 0; hornPlayer:Play() end)
 	else
-		pcall(function()
-			hornPlayer:Stop()
-		end)
+		pcall(function() hornPlayer:Stop() end)
 	end
 end)
 
--- Reset Bike Upright (recovers flipped bike without resetting Pho integrity, temperature, or timer)
 local function resetBikeUprightAtCurrentPos()
 	local cf = chassis.CFrame
 	local look = cf.LookVector
 	local flatLook = Vector3.new(look.X, 0, look.Z)
-	if flatLook.Magnitude < 0.01 then
-		flatLook = Vector3.new(0, 0, -1)
-	else
-		flatLook = flatLook.Unit
-	end
+	flatLook = if flatLook.Magnitude > 0.01 then flatLook.Unit else Vector3.new(0, 0, -1)
 	local targetPos = Vector3.new(cf.Position.X, math.max(cf.Position.Y, 0.2) + GameConfig.RESET_UPRIGHT_HEIGHT_OFFSET, cf.Position.Z)
-	local targetCF = CFrame.lookAt(targetPos, targetPos + flatLook, Vector3.yAxis)
-	bike:PivotTo(targetCF)
+	bike:PivotTo(CFrame.lookAt(targetPos, targetPos + flatLook, Vector3.yAxis))
 	for _, desc in ipairs(bike:GetDescendants()) do
 		if desc:IsA("BasePart") then
 			desc.AssemblyLinearVelocity = Vector3.zero
 			desc.AssemblyAngularVelocity = Vector3.zero
 		end
 	end
-	currentForwardSpeed = 0
+	vForward, vLateral, prevVForward, smoothedLeanRad, smoothedPitchRad, lastYawRate = 0, 0, 0, 0, 0, 0
 	rearWheelHinge.AngularVelocity = 0
 	frontWheelHinge.AngularVelocity = 0
 	steerHinge.TargetAngle = 0
+	if driveVel then driveVel.Enabled = false; driveVel.PlaneVelocity = Vector2.zero end
+	if steerAng then steerAng.Enabled = false; steerAng.AngularVelocity = Vector3.zero end
 end
 
 remotes.ResetBikeUpright.OnServerEvent:Connect(function(player: Player, _payload: any)
 	local now = os.clock()
 	local prev = lastResetByPlayer[player.UserId] or 0
-	if now - prev < RESET_COOLDOWN or now - lastResetTime < 0.5 then
-		return
-	end
+	if now - prev < RESET_COOLDOWN or now - lastResetTime < 0.5 then return end
 	local soloActive = gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true
 	local driverUid = bike:GetAttribute(NetContract.BikeAttributes.DriverUserId) or 0
 	local passengerUid = bike:GetAttribute(NetContract.BikeAttributes.PassengerUserId) or 0
-	if not soloActive and driverUid ~= 0 and player.UserId ~= driverUid and player.UserId ~= passengerUid then
-		return
-	end
+	if not soloActive and driverUid ~= 0 and player.UserId ~= driverUid and player.UserId ~= passengerUid then return end
 	lastResetByPlayer[player.UserId] = now
 	lastResetTime = now
 	resetBikeUprightAtCurrentPos()
 end)
 
--- Physics Heartbeat: Drive motors, servo steer, lean feel, and replicate CurrentSpeed
 RunService.Heartbeat:Connect(function(dt: number)
-	local clampedDt = math.min(dt, 0.1)
+	local clampedDt = math.clamp(dt, 1 / 240, 0.08)
 	local hasDriver = driverSeat.Occupant ~= nil
 	local throttle = if hasDriver then driverSeat.ThrottleFloat else 0
 	local steer = if hasDriver then driverSeat.SteerFloat else 0
 
-	-- Smooth arcade longitudinal velocity target
-	if throttle > 0.05 then
-		if currentForwardSpeed < 0 then
-			currentForwardSpeed = math.min(0, currentForwardSpeed + GameConfig.BRAKE_DECELERATION * clampedDt)
-		else
-			currentForwardSpeed = math.min(GameConfig.MAX_SPEED * throttle, currentForwardSpeed + GameConfig.ACCELERATION * clampedDt)
-		end
-	elseif throttle < -0.05 then
-		if currentForwardSpeed > 0.5 then
-			currentForwardSpeed = math.max(0, currentForwardSpeed - GameConfig.BRAKE_DECELERATION * clampedDt)
-		else
-			currentForwardSpeed = math.max(-GameConfig.REVERSE_MAX_SPEED * (-throttle), currentForwardSpeed - GameConfig.ACCELERATION * 0.7 * clampedDt)
-		end
-	else
-		if currentForwardSpeed > 0 then
-			currentForwardSpeed = math.max(0, currentForwardSpeed - GameConfig.COAST_DECELERATION * clampedDt)
-		elseif currentForwardSpeed < 0 then
-			currentForwardSpeed = math.min(0, currentForwardSpeed + GameConfig.COAST_DECELERATION * clampedDt)
-		end
-	end
-
-	-- Cylinder axis is +X -> negative angular velocity spins forward (-Z)
-	local angularVel = -currentForwardSpeed / GameConfig.WHEEL_RADIUS
-	rearWheelHinge.AngularVelocity = angularVel
-	frontWheelHinge.AngularVelocity = angularVel
-
-	local look = chassis.CFrame.LookVector
+	local cf = chassis.CFrame
+	local look = cf.LookVector
 	local flatLook = Vector3.new(look.X, 0, look.Z)
-	if flatLook.Magnitude > 0.01 then
-		flatLook = flatLook.Unit
-	else
-		flatLook = Vector3.new(0, 0, -1)
-	end
+	flatLook = if flatLook.Magnitude > 0.01 then flatLook.Unit else Vector3.new(0, 0, -1)
+	local flatRight = flatLook:Cross(Vector3.yAxis).Unit
 
-	-- Bulletproof arcade DrivePlaneVelocity (Y axis free for gravity & beveled SpeedBump hops!)
-	if driveVel then
-		local driveActive = hasDriver and (math.abs(throttle) > 0.05 or math.abs(currentForwardSpeed) > 0.35)
-		driveVel.Enabled = driveActive
-		if driveActive then
-			driveVel.PlaneVelocity = Vector2.new(flatLook.X * currentForwardSpeed, flatLook.Z * currentForwardSpeed)
-		end
-	end
+	-- 1) Front & Rear Suspension Raycasts + Puddle Hydroplane Detection
+	local restLen = GameConfig.SUSPENSION_REST_LENGTH or 2.0
+	local frontOrigin = cf:PointToWorldSpace(Vector3.new(0, 0.4, -2.35))
+	local rearOrigin = cf:PointToWorldSpace(Vector3.new(0, 0.4, 2.15))
+	local rayDir = Vector3.new(0, -(restLen + 1.2), 0)
 
-	-- Speed-sensitive servo steering + clean Y-axis yaw angular velocity
+	local hitF = workspace:Raycast(frontOrigin, rayDir, rayParams)
+	local hitR = workspace:Raycast(rearOrigin, rayDir, rayParams)
+	local compF = if hitF then math.clamp(restLen + 0.4 - hitF.Distance, 0, 1.1) else 0
+	local compR = if hitR then math.clamp(restLen + 0.4 - hitR.Distance, 0, 1.1) else 0
+	local onPuddle = (hitF and hitF.Instance.Name:find("Puddle") ~= nil)
+		or (hitR and hitR.Instance.Name:find("Puddle") ~= nil)
+
+	-- 2) Decompose true chassis horizontal velocity into forward & lateral slip
 	local vel = chassis.AssemblyLinearVelocity
-	local planarSpeed = Vector3.new(vel.X, 0, vel.Z).Magnitude
-	local speedFrac = math.clamp(planarSpeed / GameConfig.MAX_SPEED, 0, 1)
-	local steerScale = 1 - speedFrac * (1 - GameConfig.HIGH_SPEED_STEER_SCALE)
-	steerHinge.TargetAngle = -steer * GameConfig.MAX_STEER_ANGLE_DEG * steerScale
+	local realFwd = vel:Dot(flatLook)
+	local realLat = vel:Dot(flatRight)
 
-	if steerAng then
-		local turnActive = hasDriver and math.abs(steer) > 0.05 and planarSpeed > 0.8
-		steerAng.Enabled = turnActive
-		if turnActive then
-			local forwardSign = if vel:Dot(flatLook) >= -0.5 then 1 else -1
-			local turnRate = -steer * 2.15 * math.clamp(planarSpeed / 12, 0.35, 1.0) * steerScale * forwardSign
-			steerAng.AngularVelocity = Vector3.new(0, turnRate, 0)
+	if hasDriver then
+		-- Sync smoothly when wall collisions abruptly decelerate the bike!
+		if math.abs(realFwd - vForward) > 10 then
+			vForward = vForward + (realFwd - vForward) * 0.65
 		end
+		if math.abs(realLat - vLateral) > 8 then
+			vLateral = realLat
+		end
+
+		-- Realistic torque curve (strong launch off line, aerodynamic drag caps top speed)
+		local drag = (GameConfig.AERO_DRAG_COEFF or 0.0045) * vForward * math.abs(vForward)
+		local isBraking = (throttle < -0.05 and vForward > 0.8) or (throttle > 0.05 and vForward < -0.8)
+
+		if throttle > 0.05 then
+			if vForward < -0.5 then
+				vForward = math.min(0, vForward + (GameConfig.BRAKE_DECELERATION * (if onPuddle then 0.62 else 1.0)) * clampedDt)
+			else
+				local torqueScale = math.clamp(1.15 - (vForward / GameConfig.MAX_SPEED) * 0.55, 0.35, 1.15)
+				vForward += (GameConfig.ACCELERATION * throttle * torqueScale - drag) * clampedDt
+				vForward = math.min(GameConfig.MAX_SPEED, vForward)
+			end
+		elseif throttle < -0.05 then
+			if vForward > 0.5 then
+				vForward = math.max(0, vForward - (GameConfig.BRAKE_DECELERATION * (if onPuddle then 0.62 else 1.0)) * clampedDt)
+			else
+				vForward = math.max(-GameConfig.REVERSE_MAX_SPEED, vForward - GameConfig.ACCELERATION * 0.65 * (-throttle) * clampedDt)
+			end
+		else
+			local rollRes = GameConfig.COAST_DECELERATION + math.abs(drag)
+			if vForward > 0 then vForward = math.max(0, vForward - rollRes * clampedDt)
+			elseif vForward < 0 then vForward = math.min(0, vForward + rollRes * clampedDt) end
+		end
+
+		-- Lateral tire grip (hydroplaning on puddles & tail slip while braking!)
+		local grip = if onPuddle then (GameConfig.TIRE_WET_GRIP or 3.8) else (GameConfig.TIRE_LATERAL_GRIP or 9.5)
+		if isBraking then grip *= (GameConfig.TIRE_BRAKE_GRIP_SCALE or 0.72) end
+		vLateral *= math.exp(-grip * clampedDt)
+
+		-- Combine yaw steering angular velocity -> inject genuine lateral slip when cornering fast!
+		local planarSpeed = math.sqrt(vForward * vForward + vLateral * vLateral)
+		local speedFrac = math.clamp(planarSpeed / GameConfig.MAX_SPEED, 0, 1)
+		local steerScale = 1 - speedFrac * (1 - GameConfig.HIGH_SPEED_STEER_SCALE)
+		steerHinge.TargetAngle = -steer * GameConfig.MAX_STEER_ANGLE_DEG * steerScale
+
+		local forwardSign = if vForward >= -0.5 then 1 else -1
+		local targetYawRate = if math.abs(steer) > 0.05 and planarSpeed > 0.8
+			then -steer * 2.25 * math.clamp(planarSpeed / 11, 0.35, 1.0) * steerScale * forwardSign
+			else 0
+		lastYawRate += (targetYawRate - lastYawRate) * math.min(1, clampedDt * 12)
+
+		-- Centrifugal slip when entering a fast turn
+		if math.abs(lastYawRate) > 0.1 and math.abs(vForward) > 10 then
+			vLateral += (-lastYawRate * vForward * (if onPuddle then 0.24 else 0.10)) * clampedDt
+		end
+
+		if driveVel then
+			local driveActive = math.abs(throttle) > 0.05 or planarSpeed > 0.35
+			driveVel.Enabled = driveActive
+			if driveActive then
+				local worldHoriz = flatLook * vForward + flatRight * vLateral
+				driveVel.PlaneVelocity = Vector2.new(worldHoriz.X, worldHoriz.Z)
+			end
+		end
+		if steerAng then
+			local turnActive = math.abs(lastYawRate) > 0.03
+			steerAng.Enabled = turnActive
+			if turnActive then
+				steerAng.AngularVelocity = Vector3.new(0, lastYawRate, 0)
+			end
+		end
+	else
+		vForward = realFwd
+		vLateral = realLat
+		lastYawRate = chassis.AssemblyAngularVelocity.Y
+		steerHinge.TargetAngle = 0
+		if driveVel then driveVel.Enabled = false end
+		if steerAng then steerAng.Enabled = false end
 	end
 
-	-- Subtle leaning into turns while staying firmly upright
-	local leanRad = math.rad(-steer * GameConfig.MAX_TURN_LEAN_DEG * speedFrac)
-	local right = flatLook:Cross(Vector3.yAxis)
-	local leanUp = (Vector3.yAxis * math.cos(leanRad) + right * math.sin(leanRad)).Unit
-	uprightStabilizer.PrimaryAxis = leanUp
+	local wheelAng = -vForward / GameConfig.WHEEL_RADIUS
+	rearWheelHinge.AngularVelocity = wheelAng
+	frontWheelHinge.AngularVelocity = wheelAng
 
-	-- Sync planar CurrentSpeed attribute for HUDs & tests
+	-- 3) Real Dynamic Banking Roll Lean (atan(a_lat / g)) + Squat/Dive/Bump Pitch!
+	local longAccel = (vForward - prevVForward) / clampedDt
+	prevVForward = vForward
+	local latAccel = -vForward * lastYawRate -- +right when turning left (centripetal inward is -X, wait: right-hand rule!)
+
+	local maxLeanRad = math.rad(GameConfig.MAX_TURN_LEAN_DEG or 24)
+	local targetLeanRad = math.clamp(math.atan2(latAccel, GameConfig.GRAVITY_LEAN_DIVISOR or 58), -maxLeanRad, maxLeanRad)
+	-- Front wheel hitting bump lifts nose UP (+pitch); hard braking dives nose DOWN (-pitch)!
+	local bumpPitchDeg = math.deg(math.atan2(compF - compR, 4.5)) * 1.1
+	local accelPitchDeg = math.clamp(longAccel * (GameConfig.CHASSIS_PITCH_ACCEL_GAIN or 0.14), -7, 6)
+	local maxPitchDeg = GameConfig.MAX_CHASSIS_PITCH_DEG or 10
+	local targetPitchRad = math.rad(math.clamp(accelPitchDeg + bumpPitchDeg, -maxPitchDeg, maxPitchDeg))
+
+	smoothedLeanRad += (targetLeanRad - smoothedLeanRad) * math.min(1, clampedDt * 9)
+	smoothedPitchRad += (targetPitchRad - smoothedPitchRad) * math.min(1, clampedDt * 12)
+
+	-- Compose target UpVector leaning inward into turns and pitching forward/back under accel/braking/bumps
+	local desiredUp = (
+		Vector3.yAxis * math.cos(smoothedLeanRad) * math.cos(smoothedPitchRad)
+		+ flatRight * math.sin(smoothedLeanRad)
+		- flatLook * math.sin(smoothedPitchRad)
+	).Unit
+	uprightStabilizer.PrimaryAxis = desiredUp
+
+	local planarSpeed = Vector3.new(vel.X, 0, vel.Z).Magnitude
 	bike:SetAttribute(NetContract.BikeAttributes.CurrentSpeed, math.floor(planarSpeed * 10 + 0.5) / 10)
+	bike:SetAttribute("BikeLean", math.floor(math.deg(smoothedLeanRad) * 10 + 0.5) / 10)
+	bike:SetAttribute("BikePitch", math.floor(math.deg(smoothedPitchRad) * 10 + 0.5) / 10)
+	bike:SetAttribute("WheelCompressionF", math.floor(compF * 100 + 0.5) / 100)
+	bike:SetAttribute("WheelCompressionR", math.floor(compR * 100 + 0.5) / 100)
+	bike:SetAttribute("OnPuddle", onPuddle == true)
+	bike:SetAttribute("LongAccel", math.floor(longAccel * 10 + 0.5) / 10)
+	bike:SetAttribute("LatAccel", math.floor(latAccel * 10 + 0.5) / 10)
 end)

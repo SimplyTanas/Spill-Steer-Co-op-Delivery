@@ -1,7 +1,7 @@
 --!strict
 -- StarterPlayerScripts/InputSetup.client.luau
--- Wires Input Action System (InputContext/InputAction/InputBinding) + keyboard/mouse counter-inertia
--- and sends validated actions to the server via NetContract remotes.
+-- Input Action System + 2D counter-inertia (Q/E roll, Up/Down pitch, Right-Mouse 2D X+Y drag, HUD slider)
+-- + Horn, Phone toggle, Reset Upright, 4 Quick Callouts, Interact, and Solo Tab View Switch.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -17,101 +17,67 @@ local gameState = NetContract.EnsureGameState()
 local bike = workspace:WaitForChild(GameConfig.ZONES.BikeModel) :: Model
 local localPlayer = Players.LocalPlayer
 
--- Exposed UI/client bridge via Attribute on Player so HUD buttons & InputSetup stay decoupled
-local function ensureSharedInputAttrs()
-	if localPlayer:GetAttribute("TraySliderAxis") == nil then
-		localPlayer:SetAttribute("TraySliderAxis", 0)
-	end
-	if localPlayer:GetAttribute("SoloViewMode") == nil then
-		localPlayer:SetAttribute("SoloViewMode", "Combined") -- "Combined" | "Driver" | "Passenger"
-	end
+if localPlayer:GetAttribute("TraySliderAxis") == nil then
+	localPlayer:SetAttribute("TraySliderAxis", 0)
 end
-ensureSharedInputAttrs()
+if localPlayer:GetAttribute("TraySliderAxisZ") == nil then
+	localPlayer:SetAttribute("TraySliderAxisZ", 0)
+end
+if localPlayer:GetAttribute("SoloViewMode") == nil then
+	localPlayer:SetAttribute("SoloViewMode", "Combined")
+end
 
 local function isSoloMode(): boolean
 	return gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true
 end
-
 local function isDriver(): boolean
-	if isSoloMode() then
-		return true
-	end
-	local uid = bike:GetAttribute(NetContract.BikeAttributes.DriverUserId) or 0
-	return uid == localPlayer.UserId
+	if isSoloMode() then return true end
+	return (bike:GetAttribute(NetContract.BikeAttributes.DriverUserId) or 0) == localPlayer.UserId
 end
-
 local function isPassenger(): boolean
-	if isSoloMode() then
-		return true
-	end
-	local uid = bike:GetAttribute(NetContract.BikeAttributes.PassengerUserId) or 0
-	return uid == localPlayer.UserId
+	if isSoloMode() then return true end
+	return (bike:GetAttribute(NetContract.BikeAttributes.PassengerUserId) or 0) == localPlayer.UserId
 end
 
-local lastCycleTime = 0
-local lastPhoneToggleTime = 0
-local lastOrderActionTime = 0
+local lastCycleTime, lastPhoneToggleTime, lastOrderActionTime = 0, 0, 0
 
 local function cycleSoloView()
-	if not isSoloMode() then
-		return
-	end
+	if not isSoloMode() then return end
 	local now = os.clock()
-	if now - lastCycleTime < 0.15 then
-		return
-	end
+	if now - lastCycleTime < 0.15 then return end
 	lastCycleTime = now
 	local cur = localPlayer:GetAttribute("SoloViewMode")
-	local nextMode = "Combined"
-	if cur == "Combined" then
-		nextMode = "Driver"
-	elseif cur == "Driver" then
-		nextMode = "Passenger"
-	else
-		nextMode = "Combined"
-	end
+	local nextMode = if cur == "Combined" then "Driver" elseif cur == "Driver" then "Passenger" else "Combined"
 	localPlayer:SetAttribute("SoloViewMode", nextMode)
 end
 
 local function togglePhone()
-	if not isPassenger() then
-		return
-	end
+	if not isPassenger() then return end
 	local now = os.clock()
-	if now - lastPhoneToggleTime < 0.15 then
-		return
-	end
+	if now - lastPhoneToggleTime < 0.15 then return end
 	lastPhoneToggleTime = now
 	local curOpen = bike:GetAttribute(NetContract.BikeAttributes.PhoneOpen) == true
 	remotes.TogglePhone:FireServer({ isOpen = not curOpen })
 end
 
 local function fireCallout(id: string)
-	if not isPassenger() then
-		return
-	end
+	if not isPassenger() then return end
 	remotes.TriggerCallout:FireServer({ calloutId = id })
 end
 
 local function fireHorn(active: boolean)
-	if not isDriver() then
-		return
-	end
+	if not isDriver() then return end
 	remotes.DriverHorn:FireServer({ active = active })
 end
 
 local function fireReset()
-	if not isDriver() and not isPassenger() then
-		return
-	end
+	if not isDriver() and not isPassenger() then return end
 	remotes.ResetBikeUpright:FireServer({})
 end
 
 local function fireNearestOrderAction()
 	local now = os.clock()
-	if now - lastOrderActionTime < 0.25 then
-		return
-	end
+	if now - lastOrderActionTime < 0.25 then return end
 	lastOrderActionTime = now
 	local phase = gameState:GetAttribute(NetContract.GameStateAttributes.OrderPhase)
 	if phase == NetContract.OrderPhase.Idle or phase == NetContract.OrderPhase.Delivered then
@@ -121,17 +87,16 @@ local function fireNearestOrderAction()
 	end
 end
 
--- Create InputContext + InputActions + InputBindings (modern Input Action System)
-local inputFolder = localPlayer:FindFirstChild("SpillSteerInputs")
-if inputFolder then
-	inputFolder:Destroy()
-end
+local oldCtx = localPlayer:FindFirstChild("SpillSteerInputs")
+if oldCtx then oldCtx:Destroy() end
 local okCtx, ctx = pcall(function()
 	local c = Instance.new("InputContext")
 	c.Name = "SpillSteerInputs"
 	c.Parent = localPlayer
 	return c
 end)
+
+local qHeld, eHeld, upHeld, downHeld = false, false, false, false
 
 local function bindAction(name: string, keyCode: Enum.KeyCode, onPressed: () -> (), onReleased: (() -> ())?)
 	if okCtx and ctx then
@@ -140,22 +105,14 @@ local function bindAction(name: string, keyCode: Enum.KeyCode, onPressed: () -> 
 			action.Name = name
 			action.Type = Enum.InputActionType.Bool
 			action.Parent = ctx
-
 			local binding = Instance.new("InputBinding")
 			binding.KeyCode = keyCode
 			binding.Parent = action
-
 			action.Pressed:Connect(onPressed)
-			if onReleased then
-				action.Released:Connect(onReleased)
-			end
+			if onReleased then action.Released:Connect(onReleased) end
 		end)
 	end
 end
-
--- Track Q/E & Mouse hold safely for continuous balance control
-local qHeld = false
-local eHeld = false
 
 bindAction("Horn", GameConfig.KEYBINDS.Horn, function() fireHorn(true) end, function() fireHorn(false) end)
 bindAction("TogglePhone", GameConfig.KEYBINDS.TogglePhone, togglePhone)
@@ -168,81 +125,64 @@ bindAction("Callout3", GameConfig.CALLOUTS.SLOW.keybind, function() fireCallout(
 bindAction("Callout4", GameConfig.CALLOUTS.SPILL.keybind, function() fireCallout("SPILL") end)
 bindAction("BalanceLeft", GameConfig.KEYBINDS.BalanceLeft, function() qHeld = true end, function() qHeld = false end)
 bindAction("BalanceRight", GameConfig.KEYBINDS.BalanceRight, function() eHeld = true end, function() eHeld = false end)
+bindAction("BalanceForward", Enum.KeyCode.Up, function() upHeld = true end, function() upHeld = false end)
+bindAction("BalanceBack", Enum.KeyCode.Down, function() downHeld = true end, function() downHeld = false end)
 
--- Keyboard fallback ensures keys respond immediately even if PlayerScriptsUseInputActionSystem isn't Enabled in Place Properties
 UserInputService.InputBegan:Connect(function(input: InputObject, gp: boolean)
 	local kc = input.KeyCode
 	if kc == GameConfig.KEYBINDS.SwitchSoloView then
-		if not UserInputService:GetFocusedTextBox() then
-			cycleSoloView()
-		end
+		if not UserInputService:GetFocusedTextBox() then cycleSoloView() end
 		return
 	end
-	if gp then
-		return
-	end
-	if kc == GameConfig.KEYBINDS.BalanceLeft then
-		qHeld = true
-	elseif kc == GameConfig.KEYBINDS.BalanceRight then
-		eHeld = true
-	elseif kc == GameConfig.KEYBINDS.Horn then
-		fireHorn(true)
-	elseif kc == GameConfig.KEYBINDS.TogglePhone then
-		togglePhone()
-	elseif kc == GameConfig.KEYBINDS.ResetBike then
-		fireReset()
-	elseif kc == GameConfig.KEYBINDS.Interact then
-		fireNearestOrderAction()
-	elseif kc == GameConfig.CALLOUTS.LEFT.keybind then
-		fireCallout("LEFT")
-	elseif kc == GameConfig.CALLOUTS.RIGHT.keybind then
-		fireCallout("RIGHT")
-	elseif kc == GameConfig.CALLOUTS.SLOW.keybind then
-		fireCallout("SLOW")
-	elseif kc == GameConfig.CALLOUTS.SPILL.keybind then
-		fireCallout("SPILL")
-	end
+	if gp then return end
+	if kc == GameConfig.KEYBINDS.BalanceLeft then qHeld = true
+	elseif kc == GameConfig.KEYBINDS.BalanceRight then eHeld = true
+	elseif kc == Enum.KeyCode.Up then upHeld = true
+	elseif kc == Enum.KeyCode.Down then downHeld = true
+	elseif kc == GameConfig.KEYBINDS.Horn then fireHorn(true)
+	elseif kc == GameConfig.KEYBINDS.TogglePhone then togglePhone()
+	elseif kc == GameConfig.KEYBINDS.ResetBike then fireReset()
+	elseif kc == GameConfig.KEYBINDS.Interact then fireNearestOrderAction()
+	elseif kc == GameConfig.CALLOUTS.LEFT.keybind then fireCallout("LEFT")
+	elseif kc == GameConfig.CALLOUTS.RIGHT.keybind then fireCallout("RIGHT")
+	elseif kc == GameConfig.CALLOUTS.SLOW.keybind then fireCallout("SLOW")
+	elseif kc == GameConfig.CALLOUTS.SPILL.keybind then fireCallout("SPILL") end
 end)
 
 UserInputService.InputEnded:Connect(function(input: InputObject)
 	local kc = input.KeyCode
-	if kc == GameConfig.KEYBINDS.BalanceLeft then
-		qHeld = false
-	elseif kc == GameConfig.KEYBINDS.BalanceRight then
-		eHeld = false
-	elseif kc == GameConfig.KEYBINDS.Horn then
-		fireHorn(false)
-	end
+	if kc == GameConfig.KEYBINDS.BalanceLeft then qHeld = false
+	elseif kc == GameConfig.KEYBINDS.BalanceRight then eHeld = false
+	elseif kc == Enum.KeyCode.Up then upHeld = false
+	elseif kc == Enum.KeyCode.Down then downHeld = false
+	elseif kc == GameConfig.KEYBINDS.Horn then fireHorn(false) end
 end)
 
--- Continuous balance stream (~30 Hz) combining Q/E keys, HUD slider attribute, and right-mouse/delta sway
 local sendAccum = 0
 RunService.RenderStepped:Connect(function(dt: number)
-	if not isPassenger() then
-		return
-	end
+	if not isPassenger() then return end
 	sendAccum += dt
-	if sendAccum < 1 / 30 then
-		return
-	end
+	if sendAccum < 1 / 30 then return end
 	sendAccum = 0
 
-	local kbAxis = 0
-	if qHeld or UserInputService:IsKeyDown(GameConfig.KEYBINDS.BalanceLeft) then
-		kbAxis -= 1
-	end
-	if eHeld or UserInputService:IsKeyDown(GameConfig.KEYBINDS.BalanceRight) then
-		kbAxis += 1
-	end
+	local kbX, kbZ = 0, 0
+	if qHeld or UserInputService:IsKeyDown(GameConfig.KEYBINDS.BalanceLeft) then kbX -= 1 end
+	if eHeld or UserInputService:IsKeyDown(GameConfig.KEYBINDS.BalanceRight) then kbX += 1 end
+	if upHeld or UserInputService:IsKeyDown(Enum.KeyCode.Up) then kbZ -= 1 end
+	if downHeld or UserInputService:IsKeyDown(Enum.KeyCode.Down) then kbZ += 1 end
 
-	local sliderAxis = (localPlayer:GetAttribute("TraySliderAxis") or 0) :: number
-	local mouseAxis = 0
+	local sliderX = (localPlayer:GetAttribute("TraySliderAxis") or 0) :: number
+	local sliderZ = (localPlayer:GetAttribute("TraySliderAxisZ") or 0) :: number
+	local mouseX, mouseZ = 0, 0
 	if UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
-		mouseAxis = math.clamp(UserInputService:GetMouseDelta().X * GameConfig.MOUSE_DELTA_SENSITIVITY * 4, -1, 1)
+		local md = UserInputService:GetMouseDelta()
+		mouseX = math.clamp(md.X * GameConfig.MOUSE_DELTA_SENSITIVITY * 4, -1, 1)
+		mouseZ = math.clamp(md.Y * GameConfig.MOUSE_DELTA_SENSITIVITY * 4, -1, 1)
 	end
 
-	local totalAxis = math.clamp(kbAxis + sliderAxis + mouseAxis, -1, 1)
-	if math.abs(totalAxis) > 0.005 then
-		remotes.PassengerBalanceInput:FireServer({ inputAxis = totalAxis })
+	local totalX = math.clamp(kbX + sliderX + mouseX, -1, 1)
+	local totalZ = math.clamp(kbZ + sliderZ + mouseZ, -1, 1)
+	if math.abs(totalX) > 0.005 or math.abs(totalZ) > 0.005 then
+		remotes.PassengerBalanceInput:FireServer({ inputAxis = totalX, inputAxisZ = totalZ })
 	end
 end)

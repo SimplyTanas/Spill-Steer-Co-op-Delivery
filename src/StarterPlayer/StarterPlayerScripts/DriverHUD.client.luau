@@ -103,15 +103,41 @@ speedLabel.Text = "0"
 speedLabel.Parent = dash
 
 local speedUnit = Instance.new("TextLabel")
-speedUnit.Size = UDim2.fromOffset(90, 22)
-speedUnit.Position = UDim2.fromOffset(98, 50)
+speedUnit.Size = UDim2.fromOffset(110, 22)
+speedUnit.Position = UDim2.fromOffset(92, 42)
 speedUnit.BackgroundTransparency = 1
 speedUnit.Font = Enum.Font.GothamMedium
 speedUnit.TextXAlignment = Enum.TextXAlignment.Left
 speedUnit.TextColor3 = Color3.fromRGB(190, 196, 208)
-speedUnit.TextSize = 13
+speedUnit.TextSize = 12
 speedUnit.Text = "studs/s"
 speedUnit.Parent = dash
+
+local leanLabel = Instance.new("TextLabel")
+leanLabel.Name = "BikeLeanLabel"
+leanLabel.Size = UDim2.fromOffset(132, 18)
+leanLabel.Position = UDim2.fromOffset(92, 62)
+leanLabel.BackgroundTransparency = 1
+leanLabel.Font = Enum.Font.GothamBold
+leanLabel.TextXAlignment = Enum.TextXAlignment.Left
+leanLabel.TextColor3 = Color3.fromRGB(125, 211, 252)
+leanLabel.TextSize = 11
+leanLabel.Text = "Nghiêng: 0°"
+leanLabel.Parent = dash
+
+local puddleWarn = Instance.new("TextLabel")
+puddleWarn.Name = "HydroplaneBadge"
+puddleWarn.AnchorPoint = Vector2.new(1, 0)
+puddleWarn.Position = UDim2.new(1, -10, 0, 8)
+puddleWarn.Size = UDim2.fromOffset(94, 22)
+puddleWarn.BackgroundColor3 = Color3.fromRGB(14, 165, 233)
+puddleWarn.Font = Enum.Font.GothamBlack
+puddleWarn.TextSize = 10
+puddleWarn.TextColor3 = Color3.new(1, 1, 1)
+puddleWarn.Text = "TRƠN TRƯỢT!"
+puddleWarn.Visible = false
+puddleWarn.Parent = dash
+addCorner(puddleWarn, 6)
 
 local hornBtn = Instance.new("TextButton")
 hornBtn.Name = "HornButton"
@@ -303,6 +329,10 @@ RunService.RenderStepped:Connect(function()
 
 	local spd = (bike:GetAttribute(NetContract.BikeAttributes.CurrentSpeed) or 0) :: number
 	speedLabel.Text = string.format("%.0f", spd)
+	local leanDeg = (bike:GetAttribute("BikeLean") or 0) :: number
+	local onPuddle = bike:GetAttribute("OnPuddle") == true
+	leanLabel.Text = string.format("Nghiêng: %+.0f°", leanDeg)
+	puddleWarn.Visible = onPuddle
 
 	local phase = (gameState:GetAttribute(NetContract.GameStateAttributes.OrderPhase) or "Idle") :: string
 	local elapsed = (gameState:GetAttribute(NetContract.GameStateAttributes.ElapsedTime) or 0) :: number

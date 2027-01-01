@@ -20,31 +20,49 @@ export type CalloutDefinition = {
 
 local GameConfig = {}
 
---// 1. Vehicle & Motorbike Physics Tuning
+--// 1. Vehicle & Motorbike Physics Tuning (Real Weight Transfer, Tire Grip & Suspension)
 GameConfig.MAX_SPEED = 52 -- studs/s forward top speed
 GameConfig.REVERSE_MAX_SPEED = 18 -- studs/s reverse top speed
-GameConfig.ACCELERATION = 42 -- studs/s^2
-GameConfig.BRAKE_DECELERATION = 68 -- studs/s^2
-GameConfig.COAST_DECELERATION = 14 -- studs/s^2
+GameConfig.ACCELERATION = 42 -- studs/s^2 peak launch accel (tapers naturally with speed)
+GameConfig.BRAKE_DECELERATION = 72 -- studs/s^2 max braking force
+GameConfig.COAST_DECELERATION = 12 -- studs/s^2 rolling resistance
+GameConfig.AERO_DRAG_COEFF = 0.0045 -- quadratic aerodynamic drag
 
-GameConfig.MAX_STEER_ANGLE_DEG = 32 -- front fork max steer angle (degrees)
+GameConfig.TIRE_LATERAL_GRIP = 9.5 -- lateral friction (1/s) keeping tires tracking on dry asphalt
+GameConfig.TIRE_WET_GRIP = 3.8 -- hydroplane reduced lateral grip on road puddles
+GameConfig.TIRE_BRAKE_GRIP_SCALE = 0.72 -- slight tail-slip when hard braking while turning
+
+GameConfig.SUSPENSION_REST_LENGTH = 2.0 -- target ground clearance from Chassis center (studs)
+GameConfig.SUSPENSION_STIFFNESS = 52.0 -- Hooke spring constant (accel per stud compression)
+GameConfig.SUSPENSION_DAMPING = 9.2 -- vertical velocity damping
+GameConfig.CHASSIS_PITCH_ACCEL_GAIN = 0.14 -- deg nose-up per studs/s^2 acceleration (squat/dive)
+GameConfig.MAX_TURN_LEAN_DEG = 24 -- realistic dynamic banking from centripetal acceleration atan(v*w/g)
+GameConfig.MAX_CHASSIS_PITCH_DEG = 10 -- nose dive/squat/bump pitch limit
+
+GameConfig.MAX_STEER_ANGLE_DEG = 34 -- front fork max steer angle (degrees)
 GameConfig.STEER_SPEED_DEG_PER_SEC = 180 -- servo steering responsiveness
-GameConfig.HIGH_SPEED_STEER_SCALE = 0.60 -- steer angle multiplier at MAX_SPEED
+GameConfig.HIGH_SPEED_STEER_SCALE = 0.56 -- steer angle multiplier at MAX_SPEED
 
 GameConfig.WHEEL_RADIUS = 1.15 -- studs
 GameConfig.WHEEL_FRICTION = 1.8
 GameConfig.WHEEL_FRICTION_WEIGHT = 10
 GameConfig.WHEEL_ELASTICITY = 0.05
-GameConfig.CHASSIS_FRICTION = 0.05
+GameConfig.CHASSIS_FRICTION = 0.08
 GameConfig.OUTRIGGER_FRICTION = 0.0
 
-GameConfig.UPRIGHT_MAX_TORQUE = 12000
-GameConfig.UPRIGHT_RESPONSIVENESS = 22
-GameConfig.MAX_TURN_LEAN_DEG = 14
+GameConfig.UPRIGHT_MAX_TORQUE = 600000
+GameConfig.UPRIGHT_RESPONSIVENESS = 42
 GameConfig.FLIP_RECOVERY_ANGLE_DEG = 60
 GameConfig.RESET_UPRIGHT_HEIGHT_OFFSET = 3.5
 
---// 2. Tray & Pho Bowl ("Tô Phở") Physics
+--// 2. Tray & 2D Coupled Pho Liquid Slosh Physics ("Tô Phở")
+GameConfig.SLOSH_NATURAL_FREQ = 4.6 -- rad/s broth wave pendulum frequency (~1.37s period)
+GameConfig.SLOSH_DAMPING_RATIO = 0.36 -- underdamped: juicy 2-wave slosh rings, controllable
+GameConfig.SLOSH_GRAVITY_EFF = 54.0 -- effective g (studs/s^2) scaling lateral/long accel into wave tilt
+GameConfig.TRAY_GRAVITY_COUPLING = 1.35 -- how strongly passenger tray tilt counters inertial slosh
+GameConfig.TRAY_BOUNCE_STIFFNESS = 46.0
+GameConfig.TRAY_BOUNCE_DAMPER = 6.2
+GameConfig.GRAVITY_LEAN_DIVISOR = 58.0 -- tunes bike banking angle atan(a_lat / div)
 GameConfig.TRAY_TILT_MIN = -1.0
 GameConfig.TRAY_TILT_MAX = 1.0
 GameConfig.TRAY_SPRING_STIFFNESS = 6.5 -- restoring spring stiffness toward 0 (bouncy slosh)
@@ -53,8 +71,8 @@ GameConfig.PASSENGER_COUNTER_FORCE = 10.5 -- counter-inertia acceleration applie
 GameConfig.MOUSE_DELTA_SENSITIVITY = 0.012 -- converts GetMouseDelta().X into [-1, 1] axis
 
 GameConfig.SPILL_THRESHOLD = 0.75 -- |TrayTilt| >= 0.75 causes active broth spilling
-GameConfig.SPILL_RATE_PER_SEC = 28.0 -- base integrity % lost per second at threshold
-GameConfig.MAX_SPILL_RATE_PER_SEC = 55.0 -- max integrity % lost per second at |TrayTilt| == 1.0
+GameConfig.SPILL_RATE_PER_SEC = 18.0 -- base integrity % lost per second at threshold
+GameConfig.MAX_SPILL_RATE_PER_SEC = 36.0 -- max integrity % lost per second at |TrayTilt| == 1.0
 GameConfig.INTEGRITY_START = 100
 GameConfig.INTEGRITY_MIN = 0
 
@@ -181,6 +199,8 @@ GameConfig.DROPOFF_MAX_SPEED = 15 -- studs/s max speed to hand off Pho smoothly
 GameConfig.KEYBINDS = {
 	BalanceLeft = Enum.KeyCode.Q,
 	BalanceRight = Enum.KeyCode.E,
+	BalanceForward = Enum.KeyCode.Up,
+	BalanceBack = Enum.KeyCode.Down,
 	Interact = Enum.KeyCode.F,
 	Horn = Enum.KeyCode.H,
 	TogglePhone = Enum.KeyCode.M,

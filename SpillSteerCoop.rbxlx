@@ -132,9 +132,9 @@
 		<Item class="Camera" referent="RBX_CAMERA">
 			<Properties>
 				<CoordinateFrame name="CFrame">
-					<X>-62.2111359</X>
-					<Y>111.08638</Y>
-					<Z>80.5495224</Z>
+					<X>-19.3016472</X>
+					<Y>73.2032089</Y>
+					<Z>59.270359</Z>
 					<R00>0.973884225</R00>
 					<R01>0.185035214</R01>
 					<R02>-0.131573617</R02>
@@ -150,9 +150,9 @@
 				<float name="FieldOfView">70</float>
 				<token name="FieldOfViewMode">0</token>
 				<CoordinateFrame name="Focus">
-					<X>-61.9479904</X>
-					<Y>109.456451</Y>
-					<Z>79.4207916</Z>
+					<X>-19.0385017</X>
+					<Y>71.5732803</Y>
+					<Z>58.1416283</Z>
 					<R00>1</R00>
 					<R01>0</R01>
 					<R02>0</R02>
@@ -30563,15 +30563,18 @@ return AudioClient
 			<Item class="LocalScript" referent="RBX33A6127AB7A143F89A22B1AD21ACACDB">
 				<Properties>
 					<ProtectedString name="Source"><![CDATA[--!strict
+local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("GameConfig"))
 local NetContract = require(Shared:WaitForChild("NetContract"))
 local AudioClient = require(script.Parent:WaitForChild("AudioClient"))
 
 local bike = workspace:WaitForChild(GameConfig.ZONES.BikeModel) :: Model
+local chassis = bike:WaitForChild("Chassis") :: BasePart
 local trayPivot = bike:WaitForChild("TrayPivot") :: BasePart
 local trayWeld = trayPivot:WaitForChild("TrayWeld") :: Weld
 local brothSurface = bike:WaitForChild("BrothSurface") :: BasePart
@@ -30579,42 +30582,174 @@ local brothWeld = brothSurface:WaitForChild("BrothWeld") :: Weld
 local steamEmitter = brothSurface:WaitForChild("SteamEmitter") :: ParticleEmitter
 local splashEmitter = brothSurface:WaitForChild("SplashEmitter") :: ParticleEmitter
 
+local rearWheel = bike:FindFirstChild("RearWheel") :: BasePart?
+local sprayEmitter: ParticleEmitter? = nil
+if rearWheel then
+	local ex = rearWheel:FindFirstChild("HydroSprayEmitter")
+	if ex and ex:IsA("ParticleEmitter") then
+		sprayEmitter = ex
+	else
+		local sp = Instance.new("ParticleEmitter")
+		sp.Name = "HydroSprayEmitter"
+		sp.Color = ColorSequence.new(Color3.fromRGB(185, 224, 248))
+		sp.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.25), NumberSequenceKeypoint.new(1, 1.0) })
+		sp.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.28), NumberSequenceKeypoint.new(1, 0.65) })
+		sp.Lifetime = NumberRange.new(0.25, 0.5)
+		sp.Speed = NumberRange.new(5, 10)
+		sp.Acceleration = Vector3.new(0, -24, 0)
+		sp.SpreadAngle = Vector2.new(35, 35)
+		sp.Rate = 0
+		sp.Parent = rearWheel
+		sprayEmitter = sp
+	end
+end
+
+local fxFolder = workspace:FindFirstChild("PhoSpillFX") :: Folder?
+if not fxFolder then
+	local f = Instance.new("Folder"); f.Name = "PhoSpillFX"; f.Parent = workspace; fxFolder = f
+end
+local activePuddles: { Part } = {}
+local puddleRayParams = RaycastParams.new()
+puddleRayParams.FilterType = Enum.RaycastFilterType.Exclude
+
 local BASE_TRAY_C0 = trayWeld.C0
 local BASE_BROTH_C0 = brothWeld.C0
-local HOT_BROTH = Color3.fromRGB(224, 162, 56)
+local HOT_BROTH = Color3.fromRGB(232, 168, 52)
 local COLD_BROTH = Color3.fromRGB(168, 128, 72)
 
-local visualTilt = 0
+local visRoll, visPitch, visBounce, visSloshX, visSloshZ = 0, 0, 0, 0, 0
 local lastIntegrity = (bike:GetAttribute(NetContract.BikeAttributes.PhoIntegrity) or 100) :: number
-local lastSplashAudio = 0
+local lastSplashAudio, lastDropletTime, camShake = 0, 0, 0
+local lastReason = "None"
 local localPlayer = Players.LocalPlayer
 
+local function spawnBrothPuddle(worldPos: Vector3)
+	if not fxFolder then return end
+	local exclude: { Instance } = { bike, fxFolder }
+	if localPlayer and localPlayer.Character then table.insert(exclude, localPlayer.Character) end
+	puddleRayParams.FilterDescendantsInstances = exclude
+	local hit = workspace:Raycast(worldPos + Vector3.new(0, 1.5, 0), Vector3.new(0, -8, 0), puddleRayParams)
+	if not hit then return end
+	local p = Instance.new("Part")
+	p.Name = "BrothPuddle"
+	local d = 1.0 + math.random() * 1.15
+	p.Size = Vector3.new(0.05, d, d); p.Shape = Enum.PartType.Cylinder
+	p.Color = Color3.fromRGB(224, 152, 28); p.Material = Enum.Material.SmoothPlastic
+	p.Transparency = 0.14; p.Reflectance = 0.12; p.Anchored = true; p.CanCollide = false
+	p.CFrame = CFrame.new(hit.Position + Vector3.new(0, 0.03, 0)) * CFrame.Angles(0, math.random() * math.pi, math.rad(90))
+	p.Parent = fxFolder
+	table.insert(activePuddles, p)
+	if #activePuddles > 18 then
+		local old = table.remove(activePuddles, 1)
+		if old and old.Parent then old:Destroy() end
+	end
+	Debris:AddItem(p, 12)
+end
+
+local function spawnBallisticDroplets(dirX: number, dirZ: number, count: number)
+	if not fxFolder then return end
+	local origin = brothSurface.Position + Vector3.new(0, 0.35, 0)
+	local cf = chassis.CFrame
+	local flatLook = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
+	flatLook = if flatLook.Magnitude > 0.01 then flatLook.Unit else Vector3.new(0, 0, -1)
+	local flatRight = flatLook:Cross(Vector3.yAxis).Unit
+	local spillWorld = flatRight * dirX - flatLook * dirZ
+	spillWorld = if spillWorld.Magnitude > 0.05 then spillWorld.Unit else flatRight
+	local bikeVel = chassis.AssemblyLinearVelocity
+	for i = 1, count do
+		local drop = Instance.new("Part")
+		drop.Name = "BrothDrop"
+		local sz = 0.16 + math.random() * 0.14
+		drop.Size = Vector3.new(sz, sz, sz); drop.Shape = Enum.PartType.Ball
+		drop.Color = Color3.fromRGB(232, 174, 58); drop.Material = Enum.Material.SmoothPlastic
+		drop.CanCollide = false; drop.Anchored = false; drop.Massless = true
+		drop.Position = origin + spillWorld * 0.75 + Vector3.new((math.random() - 0.5) * 0.25, 0, (math.random() - 0.5) * 0.25)
+		drop.AssemblyLinearVelocity = bikeVel * 0.55 + spillWorld * (4 + math.random() * 5) + Vector3.new(0, 3.5 + math.random() * 3.5, 0)
+		drop.Parent = fxFolder
+		Debris:AddItem(drop, 0.9)
+		if i == 1 then task.delay(0.28, function() spawnBrothPuddle(origin + spillWorld * 2.2) end) end
+	end
+end
+
 RunService.RenderStepped:Connect(function(dt: number)
-	local targetTilt = (bike:GetAttribute(NetContract.BikeAttributes.TrayTilt) or 0) :: number
+	local cDt = math.min(dt, 0.08)
+	local roll = (bike:GetAttribute("TrayRoll") or bike:GetAttribute(NetContract.BikeAttributes.TrayTilt) or 0) :: number
+	local pitch = (bike:GetAttribute("TrayPitch") or 0) :: number
+	local sloshX = (bike:GetAttribute("SloshX") or roll) :: number
+	local sloshZ = (bike:GetAttribute("SloshZ") or 0) :: number
+	local bounceY = (bike:GetAttribute("TrayBounce") or 0) :: number
+	local spillDirX = (bike:GetAttribute("SpillDirX") or 1) :: number
+	local spillDirZ = (bike:GetAttribute("SpillDirZ") or 0) :: number
 	local integrity = (bike:GetAttribute(NetContract.BikeAttributes.PhoIntegrity) or 100) :: number
 	local temp = (bike:GetAttribute(NetContract.BikeAttributes.PhoTemperature) or 100) :: number
+	local speed = (bike:GetAttribute(NetContract.BikeAttributes.CurrentSpeed) or 0) :: number
+	local onPuddle = bike:GetAttribute("OnPuddle") == true
+	local reason = (bike:GetAttribute(NetContract.BikeAttributes.LastDisturbanceReason) or "None") :: string
 
-	visualTilt += (targetTilt - visualTilt) * math.min(1, dt * 16)
-	trayWeld.C0 = BASE_TRAY_C0 * CFrame.Angles(0, 0, math.rad(-visualTilt * 28))
+	local alpha = math.min(1, cDt * 18)
+	visRoll += (roll - visRoll) * alpha
+	visPitch += (pitch - visPitch) * alpha
+	visBounce += (bounceY - visBounce) * alpha
+	visSloshX += (sloshX - visSloshX) * math.min(1, cDt * 15)
+	visSloshZ += (sloshZ - visSloshZ) * math.min(1, cDt * 15)
+
+	trayWeld.C0 = BASE_TRAY_C0 * CFrame.new(0, visBounce * 0.45, 0) * CFrame.Angles(math.rad(-visPitch * 20), 0, math.rad(-visRoll * 26))
 
 	local integFrac = math.clamp(integrity / GameConfig.INTEGRITY_START, 0, 1)
-	brothWeld.C0 = CFrame.new(0, -(1 - integFrac) * 0.46, 0) * BASE_BROTH_C0
+	brothWeld.C0 = CFrame.new(visSloshX * 0.14, -(1 - integFrac) * 0.46, visSloshZ * 0.14)
+		* CFrame.Angles(math.rad(-visSloshZ * 22), 0, math.rad(-visSloshX * 22))
+		* BASE_BROTH_C0
 	brothSurface.Transparency = if integFrac <= 0.02 then 1 else 0.05
 
 	local tempFrac = math.clamp((temp - GameConfig.TEMP_MIN) / math.max(1, GameConfig.TEMP_START - GameConfig.TEMP_MIN), 0, 1)
 	brothSurface.Color = COLD_BROTH:Lerp(HOT_BROTH, tempFrac)
-	steamEmitter.Rate = math.floor(1 + tempFrac * 14)
+	steamEmitter.Rate = math.floor(1 + tempFrac * 16)
+	local flatLook = Vector3.new(chassis.CFrame.LookVector.X, 0, chassis.CFrame.LookVector.Z)
+	if flatLook.Magnitude > 0.01 then
+		steamEmitter.Acceleration = (-flatLook.Unit * (speed * 0.45)) + Vector3.new(0, 1.8, 0)
+	end
+
+	if sprayEmitter then
+		sprayEmitter.Rate = if onPuddle and speed > 6 then math.clamp(math.floor(speed * 1.4), 10, 55) else 0
+	end
 
 	local lost = lastIntegrity - integrity
+	local now = os.clock()
 	if lost > 0.15 then
-		splashEmitter:Emit(math.clamp(math.ceil(lost * 2.5), 2, 16))
-		local now = os.clock()
+		splashEmitter:Emit(math.clamp(math.ceil(lost * 3), 3, 18))
+		camShake = math.min(0.6, camShake + 0.08)
+		if now - lastDropletTime > 0.14 then
+			lastDropletTime = now
+			spawnBallisticDroplets(spillDirX, spillDirZ, math.clamp(math.ceil(lost * 1.2), 2, 4))
+		end
 		if localPlayer and now - lastSplashAudio > 0.35 then
-			lastSplashAudio = now
-			AudioClient.Play("SpillSplash")
+			lastSplashAudio = now; AudioClient.Play("SpillSplash")
 		end
 	end
 	lastIntegrity = integrity
+
+	if reason ~= lastReason then
+		if reason == "Collision" then camShake = math.min(1.0, camShake + 0.65)
+		elseif reason == "SpeedBump" then camShake = math.min(0.8, camShake + 0.38)
+		elseif reason == "HardBrake" then camShake = math.min(0.5, camShake + 0.18) end
+		lastReason = reason
+	end
+
+	local cam = workspace.CurrentCamera
+	if cam then
+		local dUid = bike:GetAttribute(NetContract.BikeAttributes.DriverUserId) or 0
+		local pUid = bike:GetAttribute(NetContract.BikeAttributes.PassengerUserId) or 0
+		local seated = localPlayer and (dUid == localPlayer.UserId or pUid == localPlayer.UserId)
+		local targetFov = if seated then 70 + math.clamp(speed / GameConfig.MAX_SPEED, 0, 1) * 12 else 70
+		cam.FieldOfView += (targetFov - cam.FieldOfView) * math.min(1, cDt * 6)
+		if camShake > 0.01 and seated then
+			local mag = camShake * camShake * 0.65
+			cam.CFrame = cam.CFrame * CFrame.new((math.random() - 0.5) * mag, (math.random() - 0.5) * mag, 0)
+			camShake = math.max(0, camShake - cDt * 2.6)
+		else
+			camShake = math.max(0, camShake - cDt * 3.0)
+		end
+	end
 end)
 ]]></ProtectedString>
 					<bool name="Disabled">false</bool>
@@ -30649,16 +30784,11 @@ local gameState = NetContract.EnsureGameState()
 local bike = workspace:WaitForChild(GameConfig.ZONES.BikeModel) :: Model
 local localPlayer = Players.LocalPlayer
 
-if localPlayer:GetAttribute("TraySliderAxis") == nil then
-	localPlayer:SetAttribute("TraySliderAxis", 0)
-end
-if localPlayer:GetAttribute("SoloViewMode") == nil then
-	localPlayer:SetAttribute("SoloViewMode", "Combined")
-end
+if localPlayer:GetAttribute("TraySliderAxis") == nil then localPlayer:SetAttribute("TraySliderAxis", 0) end
+if localPlayer:GetAttribute("TraySliderAxisZ") == nil then localPlayer:SetAttribute("TraySliderAxisZ", 0) end
+if localPlayer:GetAttribute("SoloViewMode") == nil then localPlayer:SetAttribute("SoloViewMode", "Combined") end
 
-local function isSoloMode(): boolean
-	return gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true
-end
+local function isSoloMode(): boolean return gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true end
 local function isDriver(): boolean
 	if isSoloMode() then return true end
 	return (bike:GetAttribute(NetContract.BikeAttributes.DriverUserId) or 0) == localPlayer.UserId
@@ -30669,45 +30799,22 @@ local function isPassenger(): boolean
 end
 
 local lastCycleTime, lastPhoneToggleTime, lastOrderActionTime = 0, 0, 0
-
 local function cycleSoloView()
 	if not isSoloMode() then return end
-	local now = os.clock()
-	if now - lastCycleTime < 0.15 then return end
-	lastCycleTime = now
+	local now = os.clock(); if now - lastCycleTime < 0.15 then return end; lastCycleTime = now
 	local cur = localPlayer:GetAttribute("SoloViewMode")
-	local nextMode = if cur == "Combined" then "Driver" elseif cur == "Driver" then "Passenger" else "Combined"
-	localPlayer:SetAttribute("SoloViewMode", nextMode)
+	localPlayer:SetAttribute("SoloViewMode", if cur == "Combined" then "Driver" elseif cur == "Driver" then "Passenger" else "Combined")
 end
-
 local function togglePhone()
 	if not isPassenger() then return end
-	local now = os.clock()
-	if now - lastPhoneToggleTime < 0.15 then return end
-	lastPhoneToggleTime = now
-	local curOpen = bike:GetAttribute(NetContract.BikeAttributes.PhoneOpen) == true
-	remotes.TogglePhone:FireServer({ isOpen = not curOpen })
+	local now = os.clock(); if now - lastPhoneToggleTime < 0.15 then return end; lastPhoneToggleTime = now
+	remotes.TogglePhone:FireServer({ isOpen = not (bike:GetAttribute(NetContract.BikeAttributes.PhoneOpen) == true) })
 end
-
-local function fireCallout(id: string)
-	if not isPassenger() then return end
-	remotes.TriggerCallout:FireServer({ calloutId = id })
-end
-
-local function fireHorn(active: boolean)
-	if not isDriver() then return end
-	remotes.DriverHorn:FireServer({ active = active })
-end
-
-local function fireReset()
-	if not isDriver() and not isPassenger() then return end
-	remotes.ResetBikeUpright:FireServer({})
-end
-
+local function fireCallout(id: string) if isPassenger() then remotes.TriggerCallout:FireServer({ calloutId = id }) end end
+local function fireHorn(active: boolean) if isDriver() then remotes.DriverHorn:FireServer({ active = active }) end end
+local function fireReset() if isDriver() or isPassenger() then remotes.ResetBikeUpright:FireServer({}) end end
 local function fireNearestOrderAction()
-	local now = os.clock()
-	if now - lastOrderActionTime < 0.25 then return end
-	lastOrderActionTime = now
+	local now = os.clock(); if now - lastOrderActionTime < 0.25 then return end; lastOrderActionTime = now
 	local phase = gameState:GetAttribute(NetContract.GameStateAttributes.OrderPhase)
 	if phase == NetContract.OrderPhase.Idle or phase == NetContract.OrderPhase.Delivered then
 		remotes.OrderAction:FireServer({ action = NetContract.OrderActionType.AcceptOrder })
@@ -30716,33 +30823,18 @@ local function fireNearestOrderAction()
 	end
 end
 
-local oldCtx = localPlayer:FindFirstChild("SpillSteerInputs")
-if oldCtx then oldCtx:Destroy() end
+local oldCtx = localPlayer:FindFirstChild("SpillSteerInputs"); if oldCtx then oldCtx:Destroy() end
 local okCtx, ctx = pcall(function()
-	local c = Instance.new("InputContext")
-	c.Name = "SpillSteerInputs"
-	c.Parent = localPlayer
-	return c
+	local c = Instance.new("InputContext"); c.Name = "SpillSteerInputs"; c.Parent = localPlayer; return c
 end)
-
-local qHeld, eHeld = false, false
-
-local function bindAction(name: string, keyCode: Enum.KeyCode, onPressed: () -> (), onReleased: (() -> ())?)
-	if okCtx and ctx then
-		pcall(function()
-			local action = Instance.new("InputAction")
-			action.Name = name
-			action.Type = Enum.InputActionType.Bool
-			action.Parent = ctx
-			local binding = Instance.new("InputBinding")
-			binding.KeyCode = keyCode
-			binding.Parent = action
-			action.Pressed:Connect(onPressed)
-			if onReleased then action.Released:Connect(onReleased) end
-		end)
-	end
+local qHeld, eHeld, upHeld, downHeld = false, false, false, false
+local function bindAction(name: string, keyCode: Enum.KeyCode, onP: () -> (), onR: (() -> ())?)
+	if okCtx and ctx then pcall(function()
+		local a = Instance.new("InputAction"); a.Name = name; a.Type = Enum.InputActionType.Bool; a.Parent = ctx
+		local b = Instance.new("InputBinding"); b.KeyCode = keyCode; b.Parent = a
+		a.Pressed:Connect(onP); if onR then a.Released:Connect(onR) end
+	end) end
 end
-
 bindAction("Horn", GameConfig.KEYBINDS.Horn, function() fireHorn(true) end, function() fireHorn(false) end)
 bindAction("TogglePhone", GameConfig.KEYBINDS.TogglePhone, togglePhone)
 bindAction("ResetBike", GameConfig.KEYBINDS.ResetBike, fireReset)
@@ -30754,6 +30846,8 @@ bindAction("Callout3", GameConfig.CALLOUTS.SLOW.keybind, function() fireCallout(
 bindAction("Callout4", GameConfig.CALLOUTS.SPILL.keybind, function() fireCallout("SPILL") end)
 bindAction("BalanceLeft", GameConfig.KEYBINDS.BalanceLeft, function() qHeld = true end, function() qHeld = false end)
 bindAction("BalanceRight", GameConfig.KEYBINDS.BalanceRight, function() eHeld = true end, function() eHeld = false end)
+bindAction("BalanceForward", Enum.KeyCode.Up, function() upHeld = true end, function() upHeld = false end)
+bindAction("BalanceBack", Enum.KeyCode.Down, function() downHeld = true end, function() downHeld = false end)
 
 UserInputService.InputBegan:Connect(function(input: InputObject, gp: boolean)
 	local kc = input.KeyCode
@@ -30764,10 +30858,11 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gp: boolean)
 	if gp then return end
 	if kc == GameConfig.KEYBINDS.BalanceLeft then qHeld = true
 	elseif kc == GameConfig.KEYBINDS.BalanceRight then eHeld = true
+	elseif kc == Enum.KeyCode.Up then upHeld = true
+	elseif kc == Enum.KeyCode.Down then downHeld = true
 	elseif kc == GameConfig.KEYBINDS.Horn then fireHorn(true)
 	elseif kc == GameConfig.KEYBINDS.TogglePhone then togglePhone()
 	elseif kc == GameConfig.KEYBINDS.ResetBike then fireReset()
-	elseif kc == GameConfig.KEYBINDS.SwitchSoloView then cycleSoloView()
 	elseif kc == GameConfig.KEYBINDS.Interact then fireNearestOrderAction()
 	elseif kc == GameConfig.CALLOUTS.LEFT.keybind then fireCallout("LEFT")
 	elseif kc == GameConfig.CALLOUTS.RIGHT.keybind then fireCallout("RIGHT")
@@ -30779,27 +30874,32 @@ UserInputService.InputEnded:Connect(function(input: InputObject)
 	local kc = input.KeyCode
 	if kc == GameConfig.KEYBINDS.BalanceLeft then qHeld = false
 	elseif kc == GameConfig.KEYBINDS.BalanceRight then eHeld = false
+	elseif kc == Enum.KeyCode.Up then upHeld = false
+	elseif kc == Enum.KeyCode.Down then downHeld = false
 	elseif kc == GameConfig.KEYBINDS.Horn then fireHorn(false) end
 end)
 
 local sendAccum = 0
 RunService.RenderStepped:Connect(function(dt: number)
 	if not isPassenger() then return end
-	sendAccum += dt
-	if sendAccum < 1 / 30 then return end
-	sendAccum = 0
-
-	local kbAxis = 0
-	if qHeld or UserInputService:IsKeyDown(GameConfig.KEYBINDS.BalanceLeft) then kbAxis -= 1 end
-	if eHeld or UserInputService:IsKeyDown(GameConfig.KEYBINDS.BalanceRight) then kbAxis += 1 end
-	local sliderAxis = (localPlayer:GetAttribute("TraySliderAxis") or 0) :: number
-	local mouseAxis = 0
+	sendAccum += dt; if sendAccum < 1 / 30 then return end; sendAccum = 0
+	local kbX, kbZ = 0, 0
+	if qHeld or UserInputService:IsKeyDown(GameConfig.KEYBINDS.BalanceLeft) then kbX -= 1 end
+	if eHeld or UserInputService:IsKeyDown(GameConfig.KEYBINDS.BalanceRight) then kbX += 1 end
+	if upHeld or UserInputService:IsKeyDown(Enum.KeyCode.Up) then kbZ -= 1 end
+	if downHeld or UserInputService:IsKeyDown(Enum.KeyCode.Down) then kbZ += 1 end
+	local sliderX = (localPlayer:GetAttribute("TraySliderAxis") or 0) :: number
+	local sliderZ = (localPlayer:GetAttribute("TraySliderAxisZ") or 0) :: number
+	local mouseX, mouseZ = 0, 0
 	if UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
-		mouseAxis = math.clamp(UserInputService:GetMouseDelta().X * GameConfig.MOUSE_DELTA_SENSITIVITY * 4, -1, 1)
+		local md = UserInputService:GetMouseDelta()
+		mouseX = math.clamp(md.X * GameConfig.MOUSE_DELTA_SENSITIVITY * 4, -1, 1)
+		mouseZ = math.clamp(md.Y * GameConfig.MOUSE_DELTA_SENSITIVITY * 4, -1, 1)
 	end
-	local totalAxis = math.clamp(kbAxis + sliderAxis + mouseAxis, -1, 1)
-	if math.abs(totalAxis) > 0.005 then
-		remotes.PassengerBalanceInput:FireServer({ inputAxis = totalAxis })
+	local totalX = math.clamp(kbX + sliderX + mouseX, -1, 1)
+	local totalZ = math.clamp(kbZ + sliderZ + mouseZ, -1, 1)
+	if math.abs(totalX) > 0.005 or math.abs(totalZ) > 0.005 then
+		remotes.PassengerBalanceInput:FireServer({ inputAxis = totalX, inputAxisZ = totalZ })
 	end
 end)
 ]]></ProtectedString>
@@ -30920,6 +31020,15 @@ speedUnit.TextColor3 = Color3.fromRGB(190, 196, 208)
 speedUnit.TextSize = 13
 speedUnit.Text = "studs/s"
 speedUnit.Parent = dash
+local leanLabel = Instance.new("TextLabel")
+leanLabel.Name = "BikeLeanLabel"; leanLabel.Size = UDim2.fromOffset(132, 18); leanLabel.Position = UDim2.fromOffset(92, 62)
+leanLabel.BackgroundTransparency = 1; leanLabel.Font = Enum.Font.GothamBold; leanLabel.TextXAlignment = Enum.TextXAlignment.Left
+leanLabel.TextColor3 = Color3.fromRGB(125, 211, 252); leanLabel.TextSize = 11; leanLabel.Text = "Nghiêng: 0°"; leanLabel.Parent = dash
+local puddleWarn = Instance.new("TextLabel")
+puddleWarn.Name = "HydroplaneBadge"; puddleWarn.AnchorPoint = Vector2.new(1, 0); puddleWarn.Position = UDim2.new(1, -10, 0, 8)
+puddleWarn.Size = UDim2.fromOffset(94, 22); puddleWarn.BackgroundColor3 = Color3.fromRGB(14, 165, 233)
+puddleWarn.Font = Enum.Font.GothamBlack; puddleWarn.TextSize = 10; puddleWarn.TextColor3 = Color3.new(1, 1, 1)
+puddleWarn.Text = "TRƠN TRƯỢT!"; puddleWarn.Visible = false; puddleWarn.Parent = dash; addCorner(puddleWarn, 6)
 
 local hornBtn = Instance.new("TextButton")
 hornBtn.Name = "HornButton"
@@ -31082,6 +31191,8 @@ RunService.RenderStepped:Connect(function()
 
 	local spd = (bike:GetAttribute(NetContract.BikeAttributes.CurrentSpeed) or 0) :: number
 	speedLabel.Text = string.format("%.0f", spd)
+	leanLabel.Text = string.format("Nghiêng: %+.0f°", (bike:GetAttribute("BikeLean") or 0) :: number)
+	puddleWarn.Visible = bike:GetAttribute("OnPuddle") == true
 
 	local phase = (gameState:GetAttribute(NetContract.GameStateAttributes.OrderPhase) or "Idle") :: string
 	local elapsed = (gameState:GetAttribute(NetContract.GameStateAttributes.ElapsedTime) or 0) :: number
@@ -31348,6 +31459,30 @@ tempLabel.Font = Enum.Font.GothamBold; tempLabel.TextXAlignment = Enum.TextXAlig
 tempLabel.TextColor3 = Color3.fromRGB(255, 138, 92); tempLabel.TextSize = 15
 tempLabel.Text = "Nhiệt độ: 100°C"
 tempLabel.Parent = trayPanel
+local sloshRadar = Instance.new("Frame")
+sloshRadar.Name = "SloshRadar2D"; sloshRadar.AnchorPoint = Vector2.new(0, 1)
+sloshRadar.Position = UDim2.new(0, 16, 1, -156); sloshRadar.Size = UDim2.fromOffset(92, 92)
+sloshRadar.BackgroundColor3 = Color3.fromRGB(26, 28, 36); sloshRadar.BackgroundTransparency = 0.08
+sloshRadar.Parent = passRoot; addCorner(sloshRadar, 46); addStroke(sloshRadar, Color3.fromRGB(248, 246, 238), 2.5)
+local spillRing = Instance.new("Frame")
+spillRing.Name = "SpillThresholdRing"; spillRing.AnchorPoint = Vector2.new(0.5, 0.5)
+spillRing.Position = UDim2.fromScale(0.5, 0.5); spillRing.Size = UDim2.fromOffset(69, 69)
+spillRing.BackgroundTransparency = 1; spillRing.Parent = sloshRadar; addCorner(spillRing, 35)
+local srs = Instance.new("UIStroke"); srs.Color = Color3.fromRGB(239, 68, 68); srs.Thickness = 2; srs.Transparency = 0.25; srs.Parent = spillRing
+local gForceDot = Instance.new("Frame")
+gForceDot.Name = "InertiaGForceDot"; gForceDot.AnchorPoint = Vector2.new(0.5, 0.5)
+gForceDot.Position = UDim2.fromScale(0.5, 0.5); gForceDot.Size = UDim2.fromOffset(10, 10)
+gForceDot.BackgroundColor3 = Color3.fromRGB(248, 250, 252); gForceDot.BackgroundTransparency = 0.2; gForceDot.ZIndex = 2
+gForceDot.Parent = sloshRadar; addCorner(gForceDot, 5)
+local brothBlob = Instance.new("Frame")
+brothBlob.Name = "BrothWaveBlob"; brothBlob.AnchorPoint = Vector2.new(0.5, 0.5)
+brothBlob.Position = UDim2.fromScale(0.5, 0.5); brothBlob.Size = UDim2.fromOffset(22, 22)
+brothBlob.BackgroundColor3 = Color3.fromRGB(232, 168, 52); brothBlob.ZIndex = 3
+brothBlob.Parent = sloshRadar; addCorner(brothBlob, 11); addStroke(brothBlob, Color3.fromRGB(255, 240, 190), 1.5)
+local radarLbl = Instance.new("TextLabel")
+radarLbl.AnchorPoint = Vector2.new(0.5, 1); radarLbl.Position = UDim2.new(0.5, 0, 1, -2); radarLbl.Size = UDim2.fromOffset(80, 14)
+radarLbl.BackgroundTransparency = 1; radarLbl.Font = Enum.Font.GothamBold; radarLbl.TextSize = 8
+radarLbl.TextColor3 = Color3.fromRGB(210, 218, 232); radarLbl.Text = "SÓNG 2D [↑↓]"; radarLbl.ZIndex = 4; radarLbl.Parent = sloshRadar
 
 local calloutPanel = Instance.new("Frame")
 calloutPanel.Name = "CalloutPanel"
@@ -31564,15 +31699,18 @@ RunService.RenderStepped:Connect(function()
 	local phoneOpen = bike:GetAttribute(NetContract.BikeAttributes.PhoneOpen) == true
 	local reason = (bike:GetAttribute(NetContract.BikeAttributes.LastDisturbanceReason) or "None") :: string
 
+	local sloshX = (bike:GetAttribute("SloshX") or tilt) :: number
+	local sloshZ = (bike:GetAttribute("SloshZ") or 0) :: number
+	local inX = (bike:GetAttribute("InertiaX") or 0) :: number
+	local inZ = (bike:GetAttribute("InertiaZ") or 0) :: number
+	local waveAmp = math.sqrt(sloshX * sloshX + sloshZ * sloshZ)
 	local frac = (math.clamp(tilt, -1, 1) + 1) * 0.5
 	tiltNeedle.Position = UDim2.fromScale(frac, 0.5)
-	if math.abs(tilt) >= GameConfig.SPILL_THRESHOLD then
-		tiltNeedle.BackgroundColor3 = Color3.fromRGB(255, 62, 62)
-	elseif math.abs(tilt) >= 0.45 then
-		tiltNeedle.BackgroundColor3 = Color3.fromRGB(255, 178, 56)
-	else
-		tiltNeedle.BackgroundColor3 = Color3.fromRGB(112, 240, 152)
-	end
+	tiltNeedle.BackgroundColor3 = if waveAmp >= GameConfig.SPILL_THRESHOLD then Color3.fromRGB(255, 62, 62) elseif waveAmp >= 0.45 then Color3.fromRGB(255, 178, 56) else Color3.fromRGB(112, 240, 152)
+	brothBlob.Position = UDim2.fromScale(0.5 + math.clamp(sloshX, -1, 1) * 0.40, 0.5 + math.clamp(sloshZ, -1, 1) * 0.40)
+	brothBlob.BackgroundColor3 = if waveAmp >= GameConfig.SPILL_THRESHOLD then Color3.fromRGB(239, 68, 68) else Color3.fromRGB(232, 168, 52)
+	gForceDot.Position = UDim2.fromScale(0.5 + math.clamp(inX, -1, 1) * 0.36, 0.5 + math.clamp(inZ, -1, 1) * 0.36)
+	-- end
 
 	integrityLabel.Text = string.format("Tô Phở: %.0f%%", integrity)
 	tempLabel.Text = string.format("Nhiệt độ: %.0f°C", temp)
@@ -32056,62 +32194,68 @@ end)
 				<Properties>
 					<Content name="LinkedSource"><null></null></Content>
 					<ProtectedString name="Source"><![CDATA[--!strict
--- ReplicatedStorage/Shared/GameConfig.luau
--- Shared gameplay tuning, physics constants, Vietnamese callouts, rating weights, and course bounds.
-
 export type CalloutId = "LEFT" | "RIGHT" | "SLOW" | "SPILL"
 export type ArrowDirection = "Left" | "Right" | "Brake" | "Spill"
-
 export type CalloutDefinition = {
-	id: CalloutId,
-	text: string,
-	order: number,
-	keybind: Enum.KeyCode,
-	keyLabel: string,
-	color: Color3,
-	arrowDirection: ArrowDirection,
-	arrowSign: number, -- -1 = left, +1 = right, 0 = warning/center
-	duration: number,
-	priority: number,
+	id: CalloutId, text: string, order: number, keybind: Enum.KeyCode, keyLabel: string,
+	color: Color3, arrowDirection: ArrowDirection, arrowSign: number, duration: number, priority: number,
 }
-
 local GameConfig = {}
 
---// 1. Vehicle & Motorbike Physics Tuning
-GameConfig.MAX_SPEED = 52 -- studs/s forward top speed
-GameConfig.REVERSE_MAX_SPEED = 18 -- studs/s reverse top speed
-GameConfig.ACCELERATION = 42 -- studs/s^2
-GameConfig.BRAKE_DECELERATION = 68 -- studs/s^2
-GameConfig.COAST_DECELERATION = 14 -- studs/s^2
+--// 1. Vehicle & Motorbike Physics Tuning (Real Weight Transfer, Tire Grip & Suspension)
+GameConfig.MAX_SPEED = 52
+GameConfig.REVERSE_MAX_SPEED = 18
+GameConfig.ACCELERATION = 42
+GameConfig.BRAKE_DECELERATION = 72
+GameConfig.COAST_DECELERATION = 12
+GameConfig.AERO_DRAG_COEFF = 0.0045
 
-GameConfig.MAX_STEER_ANGLE_DEG = 32 -- front fork max steer angle (degrees)
-GameConfig.STEER_SPEED_DEG_PER_SEC = 180 -- servo steering responsiveness
-GameConfig.HIGH_SPEED_STEER_SCALE = 0.60 -- steer angle multiplier at MAX_SPEED
+GameConfig.TIRE_LATERAL_GRIP = 9.5
+GameConfig.TIRE_WET_GRIP = 3.8
+GameConfig.TIRE_BRAKE_GRIP_SCALE = 0.72
 
-GameConfig.WHEEL_RADIUS = 1.15 -- studs
+GameConfig.SUSPENSION_REST_LENGTH = 2.0
+GameConfig.SUSPENSION_STIFFNESS = 52.0
+GameConfig.SUSPENSION_DAMPING = 9.2
+GameConfig.CHASSIS_PITCH_ACCEL_GAIN = 0.14
+GameConfig.MAX_TURN_LEAN_DEG = 24
+GameConfig.MAX_CHASSIS_PITCH_DEG = 10
+
+GameConfig.MAX_STEER_ANGLE_DEG = 34
+GameConfig.STEER_SPEED_DEG_PER_SEC = 180
+GameConfig.HIGH_SPEED_STEER_SCALE = 0.56
+
+GameConfig.WHEEL_RADIUS = 1.15
 GameConfig.WHEEL_FRICTION = 1.8
 GameConfig.WHEEL_FRICTION_WEIGHT = 10
 GameConfig.WHEEL_ELASTICITY = 0.05
-GameConfig.CHASSIS_FRICTION = 0.05
+GameConfig.CHASSIS_FRICTION = 0.08
 GameConfig.OUTRIGGER_FRICTION = 0.0
 
-GameConfig.UPRIGHT_MAX_TORQUE = 12000
-GameConfig.UPRIGHT_RESPONSIVENESS = 22
-GameConfig.MAX_TURN_LEAN_DEG = 14
+GameConfig.UPRIGHT_MAX_TORQUE = 600000
+GameConfig.UPRIGHT_RESPONSIVENESS = 42
 GameConfig.FLIP_RECOVERY_ANGLE_DEG = 60
 GameConfig.RESET_UPRIGHT_HEIGHT_OFFSET = 3.5
 
---// 2. Tray & Pho Bowl ("Tô Phở") Physics
+--// 2. Tray & 2D Coupled Pho Liquid Slosh Physics
+GameConfig.SLOSH_NATURAL_FREQ = 4.6
+GameConfig.SLOSH_DAMPING_RATIO = 0.36
+GameConfig.SLOSH_GRAVITY_EFF = 54.0
+GameConfig.TRAY_GRAVITY_COUPLING = 1.35
+GameConfig.TRAY_BOUNCE_STIFFNESS = 46.0
+GameConfig.TRAY_BOUNCE_DAMPER = 6.2
+GameConfig.GRAVITY_LEAN_DIVISOR = 58.0
+
 GameConfig.TRAY_TILT_MIN = -1.0
 GameConfig.TRAY_TILT_MAX = 1.0
-GameConfig.TRAY_SPRING_STIFFNESS = 6.5 -- restoring spring stiffness toward 0
-GameConfig.TRAY_DAMPER = 2.2 -- angular velocity damping
-GameConfig.PASSENGER_COUNTER_FORCE = 10.5 -- counter-inertia acceleration applied per full axis input
-GameConfig.MOUSE_DELTA_SENSITIVITY = 0.012 -- converts GetMouseDelta().X into [-1, 1] axis
+GameConfig.TRAY_SPRING_STIFFNESS = 6.5
+GameConfig.TRAY_DAMPER = 2.2
+GameConfig.PASSENGER_COUNTER_FORCE = 10.5
+GameConfig.MOUSE_DELTA_SENSITIVITY = 0.012
 
-GameConfig.SPILL_THRESHOLD = 0.75 -- |TrayTilt| >= 0.75 causes active broth spilling
-GameConfig.SPILL_RATE_PER_SEC = 28.0 -- base integrity % lost per second at threshold
-GameConfig.MAX_SPILL_RATE_PER_SEC = 55.0 -- max integrity % lost per second at |TrayTilt| == 1.0
+GameConfig.SPILL_THRESHOLD = 0.75
+GameConfig.SPILL_RATE_PER_SEC = 18.0
+GameConfig.MAX_SPILL_RATE_PER_SEC = 36.0
 GameConfig.INTEGRITY_START = 100
 GameConfig.INTEGRITY_MIN = 0
 
@@ -32121,131 +32265,61 @@ GameConfig.DISTURBANCE_GAINS = {
 	SpeedBump = 4.9,
 	Collision = 6.4,
 }
-
 GameConfig.DISTURBANCE_THRESHOLDS = {
-	HardBrakeDecel = 28.0, -- studs/s^2 negative forward acceleration
-	SharpTurnLateral = 18.0, -- |speed * yawRate|
-	SpeedBumpVerticalDelta = 6.5, -- studs/s vertical velocity spike
-	CollisionImpulse = 18.0, -- studs/s sudden velocity delta
-	CooldownSec = 0.15, -- minimum spacing per disturbance category
+	HardBrakeDecel = 28.0,
+	SharpTurnLateral = 18.0,
+	SpeedBumpVerticalDelta = 6.5,
+	CollisionImpulse = 18.0,
+	CooldownSec = 0.15,
 }
 
 --// 3. Phone / Minimap Instability Penalty
-GameConfig.PHONE_OPEN_DISTURBANCE_MULTIPLIER = 1.75 -- amplifies incoming disturbance impulses while Phone is open
-GameConfig.PHONE_OPEN_DRAIN_RATE = 0.28 -- continuous outward tilt instability / balance drain rate per second while Phone is open
-GameConfig.PHONE_OPEN_COUNTER_SCALE = 0.55 -- reduces passenger counter-inertia & spring stabilization effectiveness while holding Phone
+GameConfig.PHONE_OPEN_DISTURBANCE_MULTIPLIER = 1.75
+GameConfig.PHONE_OPEN_DRAIN_RATE = 0.28
+GameConfig.PHONE_OPEN_COUNTER_SCALE = 0.55
 
 --// 4. Pho Temperature Cooling
-GameConfig.TEMP_START = 100 -- degrees C
-GameConfig.TEMP_MIN = 40 -- degrees C floor
-GameConfig.TEMP_COOL_RATE_PER_SEC = 0.5 -- degrees C lost per second during InTransit
+GameConfig.TEMP_START = 100
+GameConfig.TEMP_MIN = 40
+GameConfig.TEMP_COOL_RATE_PER_SEC = 0.5
 
---// 5. 1-5 Star Rating Weights & Thresholds
-GameConfig.RATING_WEIGHTS = {
-	Integrity = 0.50,
-	Time = 0.25,
-	Temperature = 0.25,
-}
+--// 5. 1-5 Star Rating
+GameConfig.RATING_WEIGHTS = { Integrity = 0.50, Time = 0.25, Temperature = 0.25 }
+GameConfig.TARGET_DELIVERY_TIME_SEC = 45
+GameConfig.MAX_DELIVERY_TIME_SEC = 150
+GameConfig.TEMP_OPTIMAL_C = 90
+GameConfig.STAR_THRESHOLDS = { Five = 85, Four = 70, Three = 50, Two = 30, One = 0 }
 
-GameConfig.TARGET_DELIVERY_TIME_SEC = 45 -- <= 45s yields full time score (100)
-GameConfig.MAX_DELIVERY_TIME_SEC = 150 -- >= 150s yields 0 time score
-GameConfig.TEMP_OPTIMAL_C = 90 -- >= 90C yields full temperature score (100)
-
-GameConfig.STAR_THRESHOLDS = {
-	Five = 85, -- totalScore >= 85 -> 5 stars
-	Four = 70, -- totalScore >= 70 -> 4 stars
-	Three = 50, -- totalScore >= 50 -> 3 stars
-	Two = 30, -- totalScore >= 30 -> 2 stars
-	One = 0, -- totalScore < 30 -> 1 star
-}
-
---// 6. Four Vietnamese Quick Callouts
+--// 6. Callouts
 GameConfig.CALLOUT_ORDER = { "LEFT", "RIGHT", "SLOW", "SPILL" } :: { CalloutId }
-
 GameConfig.CALLOUTS = {
-	LEFT = {
-		id = "LEFT",
-		text = "Rẽ trái!",
-		order = 1,
-		keybind = Enum.KeyCode.One,
-		keyLabel = "1",
-		color = Color3.fromRGB(56, 189, 248),
-		arrowDirection = "Left",
-		arrowSign = -1,
-		duration = 2.2,
-		priority = 2,
-	},
-	RIGHT = {
-		id = "RIGHT",
-		text = "Rẽ phải!",
-		order = 2,
-		keybind = Enum.KeyCode.Two,
-		keyLabel = "2",
-		color = Color3.fromRGB(56, 189, 248),
-		arrowDirection = "Right",
-		arrowSign = 1,
-		duration = 2.2,
-		priority = 2,
-	},
-	SLOW = {
-		id = "SLOW",
-		text = "Đi chậm lại!",
-		order = 3,
-		keybind = Enum.KeyCode.Three,
-		keyLabel = "3",
-		color = Color3.fromRGB(250, 204, 21),
-		arrowDirection = "Brake",
-		arrowSign = 0,
-		duration = 2.2,
-		priority = 3,
-	},
-	SPILL = {
-		id = "SPILL",
-		text = "Sắp đổ rồi!",
-		order = 4,
-		keybind = Enum.KeyCode.Four,
-		keyLabel = "4",
-		color = Color3.fromRGB(239, 68, 68),
-		arrowDirection = "Spill",
-		arrowSign = 0,
-		duration = 2.5,
-		priority = 4,
-	},
+	LEFT = { id = "LEFT", text = "Rẽ trái!", order = 1, keybind = Enum.KeyCode.One, keyLabel = "1", color = Color3.fromRGB(56, 189, 248), arrowDirection = "Left", arrowSign = -1, duration = 2.2, priority = 2 },
+	RIGHT = { id = "RIGHT", text = "Rẽ phải!", order = 2, keybind = Enum.KeyCode.Two, keyLabel = "2", color = Color3.fromRGB(56, 189, 248), arrowDirection = "Right", arrowSign = 1, duration = 2.2, priority = 2 },
+	SLOW = { id = "SLOW", text = "Đi chậm lại!", order = 3, keybind = Enum.KeyCode.Three, keyLabel = "3", color = Color3.fromRGB(250, 204, 21), arrowDirection = "Brake", arrowSign = 0, duration = 2.2, priority = 3 },
+	SPILL = { id = "SPILL", text = "Sắp đổ rồi!", order = 4, keybind = Enum.KeyCode.Four, keyLabel = "4", color = Color3.fromRGB(239, 68, 68), arrowDirection = "Spill", arrowSign = 0, duration = 2.5, priority = 4 },
 } :: { [CalloutId]: CalloutDefinition }
-
 GameConfig.CALLOUT_COOLDOWN_SEC = 0.5
 
---// 7. Course Bounds & Canonical Instance / Zone Names
+--// 7. Course Bounds
 GameConfig.COURSE_BOUNDS_MIN = Vector3.new(-28, -4, -290)
 GameConfig.COURSE_BOUNDS_MAX = Vector3.new(118, 28, 40)
-
 GameConfig.ZONES = {
-	CourseFolder = "TestCourse",
-	BikeModel = "DeliveryBike",
-	PickupPart = "PickupZone",
-	PickupDisplayName = "Quán Phở",
-	DropoffPart = "DropoffZone",
-	DropoffDisplayName = "Khách Hàng",
-	SpeedBumpsFolder = "SpeedBumps",
-	RoadSegmentsFolder = "RoadSegments",
-	ObstaclesFolder = "Obstacles",
+	CourseFolder = "TestCourse", BikeModel = "DeliveryBike", PickupPart = "PickupZone",
+	PickupDisplayName = "Quán Phở", DropoffPart = "DropoffZone", DropoffDisplayName = "Khách Hàng",
+	SpeedBumpsFolder = "SpeedBumps", RoadSegmentsFolder = "RoadSegments", ObstaclesFolder = "Obstacles",
 }
+GameConfig.ZONE_INTERACT_RADIUS = 16
+GameConfig.DROPOFF_MAX_SPEED = 15
 
-GameConfig.ZONE_INTERACT_RADIUS = 16 -- studs
-GameConfig.DROPOFF_MAX_SPEED = 15 -- studs/s max speed to hand off Pho smoothly
-
---// 8. Input / Solo Mode Keybinds
+--// 8. Keybinds
 GameConfig.KEYBINDS = {
-	BalanceLeft = Enum.KeyCode.Q,
-	BalanceRight = Enum.KeyCode.E,
-	Interact = Enum.KeyCode.F,
-	Horn = Enum.KeyCode.H,
-	TogglePhone = Enum.KeyCode.M,
-	ResetBike = Enum.KeyCode.R,
-	SwitchSoloView = Enum.KeyCode.Tab,
+	BalanceLeft = Enum.KeyCode.Q, BalanceRight = Enum.KeyCode.E,
+	BalanceForward = Enum.KeyCode.Up, BalanceBack = Enum.KeyCode.Down,
+	Interact = Enum.KeyCode.F, Horn = Enum.KeyCode.H, TogglePhone = Enum.KeyCode.M,
+	ResetBike = Enum.KeyCode.R, SwitchSoloView = Enum.KeyCode.Tab,
 }
 
---// 9. Verified Free Creator Store Audio Assets (Audio API: AudioPlayer.Asset)
+--// 9. Audio Assets
 GameConfig.AUDIO = {
 	Horn = "rbxassetid://124134291878251",
 	CalloutLeft = "rbxassetid://120772108672568",
@@ -32257,7 +32331,8 @@ GameConfig.AUDIO = {
 	DeliveryComplete = "rbxassetid://96659579913194",
 }
 
-return GameConfig]]></ProtectedString>
+return GameConfig
+]]></ProtectedString>
 					<string name="ScriptGuid">{0E2F8801-95FB-480C-9B39-3F9394F9846A}</string>
 					<BinaryString name="AttributesSerialize"></BinaryString>
 					<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
@@ -32489,42 +32564,40 @@ return NetContract]]></ProtectedString>
 				<Properties>
 					<Content name="LinkedSource"><null></null></Content>
 					<ProtectedString name="Source"><![CDATA[--!strict
--- ReplicatedStorage/Shared/PhoPhysics.luau
 local GameConfig = require(script.Parent:WaitForChild("GameConfig"))
 
 export type TrayState = {
-	tilt: number,
-	tiltVel: number,
-	integrity: number,
-	temperature: number,
-	lastReason: string,
+	tilt: number, tiltVel: number,
+	roll: number, rollVel: number,
+	pitch: number, pitchVel: number,
+	sloshX: number, sloshZ: number,
+	sloshVelX: number, sloshVelZ: number,
+	bounceY: number, bounceVel: number,
+	spillDirX: number, spillDirZ: number,
+	inertiaX: number, inertiaZ: number,
+	integrity: number, temperature: number, lastReason: string,
 }
 
 export type StepInput = {
-	dt: number,
-	inTransit: boolean,
-	passengerInput: number,
-	phoneOpen: boolean,
-	disturbanceImpulse: number?,
-	disturbanceReason: string?,
+	dt: number, inTransit: boolean,
+	passengerInput: number, passengerInputZ: number?, phoneOpen: boolean,
+	accelX: number?, accelZ: number?, verticalImpulse: number?,
+	disturbanceImpulse: number?, disturbanceImpulseZ: number?, disturbanceReason: string?,
 }
 
 export type StepResult = {
-	state: TrayState,
-	spilledThisStep: number,
-	isSpilling: boolean,
-	cooledThisStep: number,
+	state: TrayState, spilledThisStep: number, isSpilling: boolean, cooledThisStep: number, waveAmp: number,
 }
 
 local PhoPhysics = {}
 
 function PhoPhysics.newState(): TrayState
 	return {
-		tilt = 0,
-		tiltVel = 0,
-		integrity = GameConfig.INTEGRITY_START,
-		temperature = GameConfig.TEMP_START,
-		lastReason = "None",
+		tilt = 0, tiltVel = 0, roll = 0, rollVel = 0, pitch = 0, pitchVel = 0,
+		sloshX = 0, sloshZ = 0, sloshVelX = 0, sloshVelZ = 0,
+		bounceY = 0, bounceVel = 0, spillDirX = 0, spillDirZ = 0,
+		inertiaX = 0, inertiaZ = 0,
+		integrity = GameConfig.INTEGRITY_START, temperature = GameConfig.TEMP_START, lastReason = "None",
 	}
 end
 
@@ -32533,137 +32606,145 @@ function PhoPhysics.clampTilt(tilt: number): number
 end
 
 function PhoPhysics.clampInput(inputAxis: number): number
-	if inputAxis ~= inputAxis or inputAxis == math.huge or inputAxis == -math.huge then
-		return 0
-	end
+	if inputAxis ~= inputAxis or inputAxis == math.huge or inputAxis == -math.huge then return 0 end
 	return math.clamp(inputAxis, -1, 1)
 end
 
-function PhoPhysics.computeSpillRate(tilt: number): number
-	local absTilt = math.abs(tilt)
-	if absTilt < GameConfig.SPILL_THRESHOLD then
-		return 0
-	end
+function PhoPhysics.computeSpillRate(waveAmp: number): number
+	local absAmp = math.abs(waveAmp)
+	if absAmp < GameConfig.SPILL_THRESHOLD then return 0 end
 	local denom = math.max(1e-4, GameConfig.TRAY_TILT_MAX - GameConfig.SPILL_THRESHOLD)
-	local frac = math.clamp((absTilt - GameConfig.SPILL_THRESHOLD) / denom, 0, 1)
+	local frac = math.clamp((absAmp - GameConfig.SPILL_THRESHOLD) / denom, 0, 1)
 	return GameConfig.SPILL_RATE_PER_SEC + frac * (GameConfig.MAX_SPILL_RATE_PER_SEC - GameConfig.SPILL_RATE_PER_SEC)
 end
 
-function PhoPhysics.detectDisturbance(
-	forwardAccel: number,
-	speed: number,
-	yawRate: number,
-	verticalDelta: number,
-	velocityDelta: number,
-	prevSideSign: number
-): (number, string)
-	local thresh = GameConfig.DISTURBANCE_THRESHOLDS
-	local gains = GameConfig.DISTURBANCE_GAINS
-
+function PhoPhysics.detectDisturbance(forwardAccel: number, speed: number, yawRate: number, verticalDelta: number, velocityDelta: number, prevSideSign: number): (number, string)
+	local thresh, gains = GameConfig.DISTURBANCE_THRESHOLDS, GameConfig.DISTURBANCE_GAINS
 	local absVelDelta = math.abs(velocityDelta)
 	local lateralAccel = speed * yawRate
-
 	if absVelDelta >= thresh.CollisionImpulse then
 		local sign = if prevSideSign ~= 0 then prevSideSign else 1
-		local scale = math.clamp(absVelDelta / thresh.CollisionImpulse, 1.0, 2.2)
-		return sign * gains.Collision * scale, "Collision"
+		return sign * gains.Collision * math.clamp(absVelDelta / thresh.CollisionImpulse, 1.0, 2.2), "Collision"
 	end
-
 	if math.abs(verticalDelta) >= thresh.SpeedBumpVerticalDelta then
 		local sign = if prevSideSign ~= 0 then prevSideSign else 1
-		local scale = math.clamp(math.abs(verticalDelta) / thresh.SpeedBumpVerticalDelta, 1.0, 1.8)
-		return sign * gains.SpeedBump * scale, "SpeedBump"
+		return sign * gains.SpeedBump * math.clamp(math.abs(verticalDelta) / thresh.SpeedBumpVerticalDelta, 1.0, 1.8), "SpeedBump"
 	end
-
 	if forwardAccel <= -thresh.HardBrakeDecel then
 		local sign = if prevSideSign ~= 0 then prevSideSign else 1
-		local scale = math.clamp((-forwardAccel) / thresh.HardBrakeDecel, 1.0, 1.8)
-		return sign * gains.HardBrake * scale, "HardBrake"
+		return sign * gains.HardBrake * math.clamp((-forwardAccel) / thresh.HardBrakeDecel, 1.0, 1.8), "HardBrake"
 	end
-
 	if math.abs(lateralAccel) >= thresh.SharpTurnLateral then
 		local sign = if lateralAccel >= 0 then -1 else 1
-		local scale = math.clamp(math.abs(lateralAccel) / thresh.SharpTurnLateral, 1.0, 1.8)
-		return sign * gains.SharpTurn * scale, "SharpTurn"
+		return sign * gains.SharpTurn * math.clamp(math.abs(lateralAccel) / thresh.SharpTurnLateral, 1.0, 1.8), "SharpTurn"
 	end
-
 	return 0, "None"
 end
 
 function PhoPhysics.step(prev: TrayState, input: StepInput): StepResult
 	local dt = math.clamp(input.dt, 0, 0.1)
 	if dt <= 0 then
-		return {
-			state = {
-				tilt = prev.tilt,
-				tiltVel = prev.tiltVel,
-				integrity = prev.integrity,
-				temperature = prev.temperature,
-				lastReason = prev.lastReason,
-			},
-			spilledThisStep = 0,
-			isSpilling = math.abs(prev.tilt) >= GameConfig.SPILL_THRESHOLD,
-			cooledThisStep = 0,
-		}
+		local wAmp = math.sqrt((prev.sloshX or prev.tilt) ^ 2 + (prev.sloshZ or 0) ^ 2)
+		return { state = table.clone(prev), spilledThisStep = 0, isSpilling = wAmp >= GameConfig.SPILL_THRESHOLD, cooledThisStep = 0, waveAmp = wAmp }
 	end
 
-	local tilt = prev.tilt
-	local tiltVel = prev.tiltVel
+	local roll = prev.roll or prev.tilt or 0
+	local rollVel = prev.rollVel or prev.tiltVel or 0
+	local pitch = prev.pitch or 0
+	local pitchVel = prev.pitchVel or 0
+	local sloshX = prev.sloshX or prev.tilt or 0
+	local sloshZ = prev.sloshZ or 0
+	local sloshVelX = prev.sloshVelX or prev.tiltVel or 0
+	local sloshVelZ = prev.sloshVelZ or 0
+	local bounceY = prev.bounceY or 0
+	local bounceVel = prev.bounceVel or 0
 	local integrity = prev.integrity
 	local temperature = prev.temperature
 	local lastReason = prev.lastReason
 
-	local playerAxis = PhoPhysics.clampInput(input.passengerInput)
+	local playerX = PhoPhysics.clampInput(input.passengerInput)
+	local playerZ = PhoPhysics.clampInput(input.passengerInputZ or 0)
 	local phoneOpen = input.phoneOpen == true
+	local accelX = input.accelX or 0
+	local accelZ = input.accelZ or 0
+	local gEff = GameConfig.SLOSH_GRAVITY_EFF or 36.0
+	local impScale = if phoneOpen then GameConfig.PHONE_OPEN_DISTURBANCE_MULTIPLIER else 1.0
 
-	local impulse = input.disturbanceImpulse or 0
-	if impulse ~= 0 and impulse == impulse then
-		if phoneOpen then
-			impulse *= GameConfig.PHONE_OPEN_DISTURBANCE_MULTIPLIER
-		end
-		tiltVel += impulse
-		if input.disturbanceReason and input.disturbanceReason ~= "None" then
-			lastReason = input.disturbanceReason
-		end
+	local impX = input.disturbanceImpulse or 0
+	local impZ = input.disturbanceImpulseZ or 0
+	if (impX ~= 0 or impZ ~= 0) and impX == impX and impZ == impZ then
+		sloshVelX += impX * impScale
+		sloshVelZ += impZ * impScale
+		rollVel += impX * 0.55 * impScale
+		pitchVel += impZ * 0.55 * impScale
+		if input.disturbanceReason and input.disturbanceReason ~= "None" then lastReason = input.disturbanceReason end
 	end
+
+	local vertImp = input.verticalImpulse or 0
+	if vertImp ~= 0 and vertImp == vertImp then bounceVel += vertImp end
+	local kB, cB = GameConfig.TRAY_BOUNCE_STIFFNESS or 46.0, GameConfig.TRAY_BOUNCE_DAMPER or 6.2
+	bounceVel += (-kB * bounceY - cB * bounceVel) * dt
+	bounceY = math.clamp(bounceY + bounceVel * dt, -0.35, 0.75)
+	local bounceAmp = 1 + math.clamp(math.abs(bounceVel) * 0.08, 0, 0.65)
 
 	local stabScale = if phoneOpen then GameConfig.PHONE_OPEN_COUNTER_SCALE else 1.0
-	local springAccel = -GameConfig.TRAY_SPRING_STIFFNESS * stabScale * tilt
-	local dampAccel = -GameConfig.TRAY_DAMPER * tiltVel
-	local counterAccel = playerAxis * GameConfig.PASSENGER_COUNTER_FORCE * stabScale
+	local kTray, cTray = GameConfig.TRAY_SPRING_STIFFNESS * stabScale, GameConfig.TRAY_DAMPER
+	local fCounter = GameConfig.PASSENGER_COUNTER_FORCE * stabScale
 
-	local phoneDrainAccel = 0
+	local phoneDrainX = 0
 	if phoneOpen then
-		local drainSign = if tilt >= 0 then 1 else -1
-		if math.abs(tilt) < 0.02 then
-			drainSign = 1
-		end
-		phoneDrainAccel = drainSign * (GameConfig.PHONE_OPEN_DRAIN_RATE * 10.8)
+		local drainSign = if roll >= 0 then 1 else -1
+		if math.abs(roll) < 0.02 and math.abs(sloshX) < 0.02 then drainSign = 1
+		elseif math.abs(roll) < 0.02 then drainSign = if sloshX >= 0 then 1 else -1 end
+		phoneDrainX = drainSign * (GameConfig.PHONE_OPEN_DRAIN_RATE * 10.8)
 	end
 
-	tiltVel += (springAccel + dampAccel + counterAccel + phoneDrainAccel) * dt
-	tilt += tiltVel * dt
+	rollVel += (-kTray * roll - cTray * rollVel + playerX * fCounter + phoneDrainX) * dt
+	pitchVel += (-kTray * pitch - cTray * pitchVel + playerZ * fCounter) * dt
+	roll = math.clamp(roll + rollVel * dt, -1, 1)
+	pitch = math.clamp(pitch + pitchVel * dt, -1, 1)
+	if math.abs(roll) >= 1 and roll * rollVel > 0 then rollVel *= -0.18 end
+	if math.abs(pitch) >= 1 and pitch * pitchVel > 0 then pitchVel *= -0.18 end
 
-	if tilt > GameConfig.TRAY_TILT_MAX then
-		tilt = GameConfig.TRAY_TILT_MAX
-		if tiltVel > 0 then
-			tiltVel *= -0.15
-		end
-	elseif tilt < GameConfig.TRAY_TILT_MIN then
-		tilt = GameConfig.TRAY_TILT_MIN
-		if tiltVel < 0 then
-			tiltVel *= -0.15
-		end
+	local inertiaX = math.clamp(-accelX / gEff, -1.5, 1.5)
+	local inertiaZ = math.clamp(-accelZ / gEff, -1.5, 1.5)
+	local tiltCouple = GameConfig.TRAY_GRAVITY_COUPLING or 1.35
+	local omega = GameConfig.SLOSH_NATURAL_FREQ or 4.6
+	local zeta = GameConfig.SLOSH_DAMPING_RATIO or 0.28
+	local omega2, damp = omega * omega, 2 * zeta * omega
+
+	local forceX = (inertiaX * bounceAmp + roll * tiltCouple) * omega2
+	local forceZ = (inertiaZ * bounceAmp + pitch * tiltCouple) * omega2
+	if phoneOpen then forceX += phoneDrainX * 1.45 end
+
+	sloshVelX += (-omega2 * sloshX - damp * sloshVelX + forceX) * dt
+	sloshVelZ += (-omega2 * sloshZ - damp * sloshVelZ + forceZ) * dt
+	sloshX += sloshVelX * dt
+	sloshZ += sloshVelZ * dt
+
+	local waveAmp = math.sqrt(sloshX * sloshX + sloshZ * sloshZ)
+	local spillDirX, spillDirZ = prev.spillDirX or 0, prev.spillDirZ or 0
+	if waveAmp > 1.0 then
+		local nx, nz = sloshX / waveAmp, sloshZ / waveAmp
+		sloshX, sloshZ = nx, nz
+		local vn = sloshVelX * nx + sloshVelZ * nz
+		if vn > 0 then sloshVelX -= 1.2 * vn * nx; sloshVelZ -= 1.2 * vn * nz end
+		waveAmp = 1.0
 	end
 
-	local spillRate = PhoPhysics.computeSpillRate(tilt)
-	local spilled = 0
-	local isSpilling = spillRate > 0
-	if isSpilling and integrity > GameConfig.INTEGRITY_MIN then
-		local effectiveRate = spillRate * (if phoneOpen then 1.25 else 1.0)
-		local nextIntegrity = math.max(GameConfig.INTEGRITY_MIN, integrity - effectiveRate * dt)
-		spilled = integrity - nextIntegrity
-		integrity = nextIntegrity
+	local domTilt = if math.abs(sloshX) >= math.abs(sloshZ) then sloshX else sloshZ
+	local domVel = if math.abs(sloshX) >= math.abs(sloshZ) then sloshVelX else sloshVelZ
+
+	local spillRate = PhoPhysics.computeSpillRate(waveAmp)
+	local spilled, isSpilling = 0, spillRate > 0
+	if isSpilling then
+		if waveAmp > 0.01 then spillDirX, spillDirZ = sloshX / waveAmp, sloshZ / waveAmp end
+		if integrity > GameConfig.INTEGRITY_MIN then
+			local effRate = spillRate * (if phoneOpen then 1.25 else 1.0)
+			local nextInt = math.max(GameConfig.INTEGRITY_MIN, integrity - effRate * dt)
+			spilled = integrity - nextInt
+			integrity = nextInt
+		end
 	end
 
 	local cooled = 0
@@ -32675,15 +32756,14 @@ function PhoPhysics.step(prev: TrayState, input: StepInput): StepResult
 
 	return {
 		state = {
-			tilt = tilt,
-			tiltVel = tiltVel,
-			integrity = integrity,
-			temperature = temperature,
-			lastReason = lastReason,
+			tilt = math.clamp(domTilt, -1, 1), tiltVel = domVel,
+			roll = roll, rollVel = rollVel, pitch = pitch, pitchVel = pitchVel,
+			sloshX = sloshX, sloshZ = sloshZ, sloshVelX = sloshVelX, sloshVelZ = sloshVelZ,
+			bounceY = bounceY, bounceVel = bounceVel, spillDirX = spillDirX, spillDirZ = spillDirZ,
+			inertiaX = math.clamp(inertiaX, -1, 1), inertiaZ = math.clamp(inertiaZ, -1, 1),
+			integrity = integrity, temperature = temperature, lastReason = lastReason,
 		},
-		spilledThisStep = spilled,
-		isSpilling = isSpilling,
-		cooledThisStep = cooled,
+		spilledThisStep = spilled, isSpilling = isSpilling, cooledThisStep = cooled, waveAmp = waveAmp,
 	}
 end
 
@@ -33128,21 +33208,33 @@ local hornPlayer = chassis:WaitForChild("HornPlayer") :: AudioPlayer
 local driveVel = chassis:FindFirstChild("DrivePlaneVelocity") :: LinearVelocity?
 local steerAng = chassis:FindFirstChild("SteerAngularVelocity") :: AngularVelocity?
 
-local currentForwardSpeed = 0
-local lastHornTime = 0
-local lastResetTime = 0
-local lastResetByPlayer: { [number]: number } = {}
-local HORN_COOLDOWN = 0.25
-local RESET_COOLDOWN = 1.0
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.IgnoreWater = false
 
-local function updateSoloMode()
-	local count = #Players:GetPlayers()
-	gameState:SetAttribute(NetContract.GameStateAttributes.SoloModeActive, count <= 1)
+local vForward, vLateral, prevVForward, smoothedLeanRad, smoothedPitchRad, lastYawRate = 0, 0, 0, 0, 0, 0
+local lastHornTime, lastResetTime = 0, 0
+local lastResetByPlayer: { [number]: number } = {}
+
+local function refreshRayFilter()
+	local exclude: { Instance } = { bike }
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p.Character then table.insert(exclude, p.Character) end
+	end
+	rayParams.FilterDescendantsInstances = exclude
 end
 
-Players.PlayerAdded:Connect(updateSoloMode)
-Players.PlayerRemoving:Connect(function(player)
-	lastResetByPlayer[player.UserId] = nil
+local function updateSoloMode()
+	gameState:SetAttribute(NetContract.GameStateAttributes.SoloModeActive, #Players:GetPlayers() <= 1)
+	refreshRayFilter()
+end
+
+Players.PlayerAdded:Connect(function(p)
+	p.CharacterAdded:Connect(function() task.defer(refreshRayFilter) end)
+	updateSoloMode()
+end)
+Players.PlayerRemoving:Connect(function(p)
+	lastResetByPlayer[p.UserId] = nil
 	task.defer(updateSoloMode)
 end)
 updateSoloMode()
@@ -33154,17 +33246,15 @@ end
 
 local function onDriverOccupantChanged()
 	local driverPlayer = getPlayerFromHumanoid(driverSeat.Occupant)
-	local uid = if driverPlayer then driverPlayer.UserId else 0
-	bike:SetAttribute(NetContract.BikeAttributes.DriverUserId, uid)
-	pcall(function()
-		chassis:SetNetworkOwner(driverPlayer)
-	end)
+	bike:SetAttribute(NetContract.BikeAttributes.DriverUserId, if driverPlayer then driverPlayer.UserId else 0)
+	pcall(function() chassis:SetNetworkOwner(driverPlayer) end)
+	refreshRayFilter()
 end
 
 local function onPassengerOccupantChanged()
 	local passengerPlayer = getPlayerFromHumanoid(passengerSeat.Occupant)
-	local uid = if passengerPlayer then passengerPlayer.UserId else 0
-	bike:SetAttribute(NetContract.BikeAttributes.PassengerUserId, uid)
+	bike:SetAttribute(NetContract.BikeAttributes.PassengerUserId, if passengerPlayer then passengerPlayer.UserId else 0)
+	refreshRayFilter()
 end
 
 driverSeat:GetPropertyChangedSignal("Occupant"):Connect(onDriverOccupantChanged)
@@ -33173,134 +33263,169 @@ onDriverOccupantChanged()
 onPassengerOccupantChanged()
 
 for attrKey, defaultVal in pairs(NetContract.BikeDefaults) do
-	if bike:GetAttribute(attrKey) == nil then
-		bike:SetAttribute(attrKey, defaultVal)
-	end
+	if bike:GetAttribute(attrKey) == nil then bike:SetAttribute(attrKey, defaultVal) end
 end
+bike:SetAttribute("BikeLean", 0); bike:SetAttribute("BikePitch", 0)
+bike:SetAttribute("WheelCompressionF", 0); bike:SetAttribute("WheelCompressionR", 0)
+bike:SetAttribute("OnPuddle", false); bike:SetAttribute("LongAccel", 0); bike:SetAttribute("LatAccel", 0)
 
 remotes.DriverHorn.OnServerEvent:Connect(function(player: Player, payload: any)
 	if type(payload) ~= "table" or type(payload.active) ~= "boolean" then return end
 	local soloActive = gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true
 	local driverUid = bike:GetAttribute(NetContract.BikeAttributes.DriverUserId) or 0
 	if not soloActive and driverUid ~= 0 and player.UserId ~= driverUid then return end
-
 	if payload.active then
 		local now = os.clock()
-		if now - lastHornTime < HORN_COOLDOWN then return end
+		if now - lastHornTime < 0.25 then return end
 		lastHornTime = now
-		pcall(function()
-			hornPlayer.TimePosition = 0
-			hornPlayer:Play()
-		end)
+		pcall(function() hornPlayer.TimePosition = 0; hornPlayer:Play() end)
 	else
-		pcall(function()
-			hornPlayer:Stop()
-		end)
+		pcall(function() hornPlayer:Stop() end)
 	end
 end)
 
 local function resetBikeUprightAtCurrentPos()
 	local cf = chassis.CFrame
-	local look = cf.LookVector
-	local flatLook = Vector3.new(look.X, 0, look.Z)
-	if flatLook.Magnitude < 0.01 then
-		flatLook = Vector3.new(0, 0, -1)
-	else
-		flatLook = flatLook.Unit
-	end
+	local flatLook = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
+	flatLook = if flatLook.Magnitude > 0.01 then flatLook.Unit else Vector3.new(0, 0, -1)
 	local targetPos = Vector3.new(cf.Position.X, math.max(cf.Position.Y, 0.2) + GameConfig.RESET_UPRIGHT_HEIGHT_OFFSET, cf.Position.Z)
-	local targetCF = CFrame.lookAt(targetPos, targetPos + flatLook, Vector3.yAxis)
-	bike:PivotTo(targetCF)
+	bike:PivotTo(CFrame.lookAt(targetPos, targetPos + flatLook, Vector3.yAxis))
 	for _, desc in ipairs(bike:GetDescendants()) do
-		if desc:IsA("BasePart") then
-			desc.AssemblyLinearVelocity = Vector3.zero
-			desc.AssemblyAngularVelocity = Vector3.zero
-		end
+		if desc:IsA("BasePart") then desc.AssemblyLinearVelocity = Vector3.zero; desc.AssemblyAngularVelocity = Vector3.zero end
 	end
-	currentForwardSpeed = 0
-	rearWheelHinge.AngularVelocity = 0
-	frontWheelHinge.AngularVelocity = 0
-	steerHinge.TargetAngle = 0
+	vForward, vLateral, prevVForward, smoothedLeanRad, smoothedPitchRad, lastYawRate = 0, 0, 0, 0, 0, 0
+	rearWheelHinge.AngularVelocity = 0; frontWheelHinge.AngularVelocity = 0; steerHinge.TargetAngle = 0
 	if driveVel then driveVel.Enabled = false; driveVel.PlaneVelocity = Vector2.zero end
 	if steerAng then steerAng.Enabled = false; steerAng.AngularVelocity = Vector3.zero end
 end
 
 remotes.ResetBikeUpright.OnServerEvent:Connect(function(player: Player, _payload: any)
 	local now = os.clock()
-	local prev = lastResetByPlayer[player.UserId] or 0
-	if now - prev < RESET_COOLDOWN or now - lastResetTime < 0.5 then return end
+	if now - (lastResetByPlayer[player.UserId] or 0) < 1.0 or now - lastResetTime < 0.5 then return end
 	local soloActive = gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true
 	local driverUid = bike:GetAttribute(NetContract.BikeAttributes.DriverUserId) or 0
 	local passengerUid = bike:GetAttribute(NetContract.BikeAttributes.PassengerUserId) or 0
 	if not soloActive and driverUid ~= 0 and player.UserId ~= driverUid and player.UserId ~= passengerUid then return end
-	lastResetByPlayer[player.UserId] = now
-	lastResetTime = now
+	lastResetByPlayer[player.UserId] = now; lastResetTime = now
 	resetBikeUprightAtCurrentPos()
 end)
 
 RunService.Heartbeat:Connect(function(dt: number)
-	local clampedDt = math.min(dt, 0.1)
+	local cDt = math.clamp(dt, 1 / 240, 0.08)
 	local hasDriver = driverSeat.Occupant ~= nil
 	local throttle = if hasDriver then driverSeat.ThrottleFloat else 0
 	local steer = if hasDriver then driverSeat.SteerFloat else 0
 
-	if throttle > 0.05 then
-		if currentForwardSpeed < 0 then
-			currentForwardSpeed = math.min(0, currentForwardSpeed + GameConfig.BRAKE_DECELERATION * clampedDt)
-		else
-			currentForwardSpeed = math.min(GameConfig.MAX_SPEED * throttle, currentForwardSpeed + GameConfig.ACCELERATION * clampedDt)
-		end
-	elseif throttle < -0.05 then
-		if currentForwardSpeed > 0.5 then
-			currentForwardSpeed = math.max(0, currentForwardSpeed - GameConfig.BRAKE_DECELERATION * clampedDt)
-		else
-			currentForwardSpeed = math.max(-GameConfig.REVERSE_MAX_SPEED * (-throttle), currentForwardSpeed - GameConfig.ACCELERATION * 0.7 * clampedDt)
-		end
-	else
-		if currentForwardSpeed > 0 then
-			currentForwardSpeed = math.max(0, currentForwardSpeed - GameConfig.COAST_DECELERATION * clampedDt)
-		elseif currentForwardSpeed < 0 then
-			currentForwardSpeed = math.min(0, currentForwardSpeed + GameConfig.COAST_DECELERATION * clampedDt)
-		end
-	end
-
-	local angularVel = -currentForwardSpeed / GameConfig.WHEEL_RADIUS
-	rearWheelHinge.AngularVelocity = angularVel
-	frontWheelHinge.AngularVelocity = angularVel
-
-	local look = chassis.CFrame.LookVector
-	local flatLook = Vector3.new(look.X, 0, look.Z)
+	local cf = chassis.CFrame
+	local flatLook = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
 	flatLook = if flatLook.Magnitude > 0.01 then flatLook.Unit else Vector3.new(0, 0, -1)
+	local flatRight = flatLook:Cross(Vector3.yAxis).Unit
 
-	if driveVel then
-		local driveActive = hasDriver and (math.abs(throttle) > 0.05 or math.abs(currentForwardSpeed) > 0.35)
-		driveVel.Enabled = driveActive
-		if driveActive then
-			driveVel.PlaneVelocity = Vector2.new(flatLook.X * currentForwardSpeed, flatLook.Z * currentForwardSpeed)
-		end
-	end
+	local restLen = GameConfig.SUSPENSION_REST_LENGTH or 2.0
+	local hitF = workspace:Raycast(cf:PointToWorldSpace(Vector3.new(0, 0.4, -2.35)), Vector3.new(0, -(restLen + 1.2), 0), rayParams)
+	local hitR = workspace:Raycast(cf:PointToWorldSpace(Vector3.new(0, 0.4, 2.15)), Vector3.new(0, -(restLen + 1.2), 0), rayParams)
+	local compF = if hitF then math.clamp(restLen + 0.4 - hitF.Distance, 0, 1.1) else 0
+	local compR = if hitR then math.clamp(restLen + 0.4 - hitR.Distance, 0, 1.1) else 0
+	local onPuddle = (hitF and hitF.Instance.Name:find("Puddle") ~= nil) or (hitR and hitR.Instance.Name:find("Puddle") ~= nil)
 
 	local vel = chassis.AssemblyLinearVelocity
-	local planarSpeed = Vector3.new(vel.X, 0, vel.Z).Magnitude
-	local speedFrac = math.clamp(planarSpeed / GameConfig.MAX_SPEED, 0, 1)
-	local steerScale = 1 - speedFrac * (1 - GameConfig.HIGH_SPEED_STEER_SCALE)
-	steerHinge.TargetAngle = -steer * GameConfig.MAX_STEER_ANGLE_DEG * steerScale
+	local realFwd, realLat = vel:Dot(flatLook), vel:Dot(flatRight)
 
-	if steerAng then
-		local turnActive = hasDriver and math.abs(steer) > 0.05 and planarSpeed > 0.8
-		steerAng.Enabled = turnActive
-		if turnActive then
-			local forwardSign = if vel:Dot(flatLook) >= -0.5 then 1 else -1
-			local turnRate = -steer * 2.15 * math.clamp(planarSpeed / 12, 0.35, 1.0) * steerScale * forwardSign
-			steerAng.AngularVelocity = Vector3.new(0, turnRate, 0)
+	if hasDriver then
+		if math.abs(realFwd - vForward) > 10 then vForward += (realFwd - vForward) * 0.65 end
+		if math.abs(realLat - vLateral) > 8 then vLateral = realLat end
+
+		local drag = (GameConfig.AERO_DRAG_COEFF or 0.0045) * vForward * math.abs(vForward)
+		local isBraking = (throttle < -0.05 and vForward > 0.8) or (throttle > 0.05 and vForward < -0.8)
+		local brakeGrip = if onPuddle then 0.62 else 1.0
+
+		if throttle > 0.05 then
+			if vForward < -0.5 then
+				vForward = math.min(0, vForward + GameConfig.BRAKE_DECELERATION * brakeGrip * cDt)
+			else
+				local torqueScale = math.clamp(1.15 - (vForward / GameConfig.MAX_SPEED) * 0.55, 0.35, 1.15)
+				vForward = math.min(GameConfig.MAX_SPEED, vForward + (GameConfig.ACCELERATION * throttle * torqueScale - drag) * cDt)
+			end
+		elseif throttle < -0.05 then
+			if vForward > 0.5 then
+				vForward = math.max(0, vForward - GameConfig.BRAKE_DECELERATION * brakeGrip * cDt)
+			else
+				vForward = math.max(-GameConfig.REVERSE_MAX_SPEED, vForward - GameConfig.ACCELERATION * 0.65 * (-throttle) * cDt)
+			end
+		else
+			local rollRes = GameConfig.COAST_DECELERATION + math.abs(drag)
+			if vForward > 0 then vForward = math.max(0, vForward - rollRes * cDt)
+			elseif vForward < 0 then vForward = math.min(0, vForward + rollRes * cDt) end
 		end
+
+		local grip = if onPuddle then (GameConfig.TIRE_WET_GRIP or 3.8) else (GameConfig.TIRE_LATERAL_GRIP or 9.5)
+		if isBraking then grip *= (GameConfig.TIRE_BRAKE_GRIP_SCALE or 0.72) end
+		vLateral *= math.exp(-grip * cDt)
+
+		local pSpd = math.sqrt(vForward * vForward + vLateral * vLateral)
+		local speedFrac = math.clamp(pSpd / GameConfig.MAX_SPEED, 0, 1)
+		local steerScale = 1 - speedFrac * (1 - GameConfig.HIGH_SPEED_STEER_SCALE)
+		steerHinge.TargetAngle = -steer * GameConfig.MAX_STEER_ANGLE_DEG * steerScale
+
+		local forwardSign = if vForward >= -0.5 then 1 else -1
+		local targetYawRate = if math.abs(steer) > 0.05 and pSpd > 0.8
+			then -steer * 2.25 * math.clamp(pSpd / 11, 0.35, 1.0) * steerScale * forwardSign else 0
+		lastYawRate += (targetYawRate - lastYawRate) * math.min(1, cDt * 12)
+
+		if math.abs(lastYawRate) > 0.1 and math.abs(vForward) > 10 then
+			vLateral += (-lastYawRate * vForward * (if onPuddle then 0.24 else 0.10)) * cDt
+		end
+
+		if driveVel then
+			local active = math.abs(throttle) > 0.05 or pSpd > 0.35
+			driveVel.Enabled = active
+			if active then
+				local wh = flatLook * vForward + flatRight * vLateral
+				driveVel.PlaneVelocity = Vector2.new(wh.X, wh.Z)
+			end
+		end
+		if steerAng then
+			steerAng.Enabled = math.abs(lastYawRate) > 0.03
+			if steerAng.Enabled then steerAng.AngularVelocity = Vector3.new(0, lastYawRate, 0) end
+		end
+	else
+		vForward, vLateral, lastYawRate = realFwd, realLat, chassis.AssemblyAngularVelocity.Y
+		steerHinge.TargetAngle = 0
+		if driveVel then driveVel.Enabled = false end
+		if steerAng then steerAng.Enabled = false end
 	end
 
-	local leanRad = math.rad(-steer * GameConfig.MAX_TURN_LEAN_DEG * speedFrac)
-	local right = flatLook:Cross(Vector3.yAxis)
-	uprightStabilizer.PrimaryAxis = (Vector3.yAxis * math.cos(leanRad) + right * math.sin(leanRad)).Unit
+	local wheelAng = -vForward / GameConfig.WHEEL_RADIUS
+	rearWheelHinge.AngularVelocity = wheelAng; frontWheelHinge.AngularVelocity = wheelAng
 
-	bike:SetAttribute(NetContract.BikeAttributes.CurrentSpeed, math.floor(planarSpeed * 10 + 0.5) / 10)
+	local longAccel = (vForward - prevVForward) / cDt
+	prevVForward = vForward
+	local latAccel = -vForward * lastYawRate
+
+	local maxLeanRad = math.rad(GameConfig.MAX_TURN_LEAN_DEG or 24)
+	local targetLeanRad = math.clamp(math.atan2(latAccel, GameConfig.GRAVITY_LEAN_DIVISOR or 58), -maxLeanRad, maxLeanRad)
+	local bumpPitchDeg = math.deg(math.atan2(compF - compR, 4.5)) * 1.1
+	local accelPitchDeg = math.clamp(longAccel * (GameConfig.CHASSIS_PITCH_ACCEL_GAIN or 0.14), -7, 6)
+	local maxPitchDeg = GameConfig.MAX_CHASSIS_PITCH_DEG or 10
+	local targetPitchRad = math.rad(math.clamp(accelPitchDeg + bumpPitchDeg, -maxPitchDeg, maxPitchDeg))
+
+	smoothedLeanRad += (targetLeanRad - smoothedLeanRad) * math.min(1, cDt * 9)
+	smoothedPitchRad += (targetPitchRad - smoothedPitchRad) * math.min(1, cDt * 12)
+
+	uprightStabilizer.PrimaryAxis = (
+		Vector3.yAxis * math.cos(smoothedLeanRad) * math.cos(smoothedPitchRad)
+		+ flatRight * math.sin(smoothedLeanRad)
+		- flatLook * math.sin(smoothedPitchRad)
+	).Unit
+
+	bike:SetAttribute(NetContract.BikeAttributes.CurrentSpeed, math.floor(Vector3.new(vel.X, 0, vel.Z).Magnitude * 10 + 0.5) / 10)
+	bike:SetAttribute("BikeLean", math.floor(math.deg(smoothedLeanRad) * 10 + 0.5) / 10)
+	bike:SetAttribute("BikePitch", math.floor(math.deg(smoothedPitchRad) * 10 + 0.5) / 10)
+	bike:SetAttribute("WheelCompressionF", math.floor(compF * 100 + 0.5) / 100)
+	bike:SetAttribute("WheelCompressionR", math.floor(compR * 100 + 0.5) / 100)
+	bike:SetAttribute("OnPuddle", onPuddle == true)
+	bike:SetAttribute("LongAccel", math.floor(longAccel * 10 + 0.5) / 10)
+	bike:SetAttribute("LatAccel", math.floor(latAccel * 10 + 0.5) / 10)
 end)
 ]]></ProtectedString>
 				<bool name="Disabled">false</bool>
@@ -33332,7 +33457,6 @@ local PhoPhysics = require(Shared:WaitForChild("PhoPhysics"))
 
 local _, remotes = NetContract.EnsureRemotes()
 local gameState = NetContract.EnsureGameState()
-
 local bike = workspace:WaitForChild("DeliveryBike") :: Model
 local chassis = bike:WaitForChild("Chassis") :: BasePart
 
@@ -33344,40 +33468,38 @@ if not resetEvent then
 end
 
 local state: PhoPhysics.TrayState = PhoPhysics.newState()
-local passengerInputAxis = 0
-local lastInputTime = 0
-local INPUT_TIMEOUT_SEC = 0.35
-
-local prevVel = Vector3.zero
-local prevForwardSpeed = 0
-local prevLook = chassis.CFrame.LookVector
+local inputAxisX, inputAxisZ, lastInputTime = 0, 0, 0
+local prevVel, prevForwardSpeed, prevLook = Vector3.zero, 0, chassis.CFrame.LookVector
 local lastReasonTime: { [string]: number } = {}
 local lastBumpModelHit: { [Instance]: number } = {}
-local altSideSign = 1
-local initialized = false
+local altSideSign, initialized = 1, false
 local graceUntil = os.clock() + 0.7
 
-local speedBumpsFolder: Instance? = nil
 local tc = workspace:FindFirstChild(GameConfig.ZONES.CourseFolder)
-if tc then
-	speedBumpsFolder = tc:FindFirstChild(GameConfig.ZONES.SpeedBumpsFolder)
-end
+local speedBumpsFolder = tc and tc:FindFirstChild(GameConfig.ZONES.SpeedBumpsFolder) or nil
 
+local function r3(v: number) return math.floor(v * 1000 + 0.5) / 1000 end
 local function publishAttributes()
-	bike:SetAttribute(NetContract.BikeAttributes.TrayTilt, math.floor(state.tilt * 1000 + 0.5) / 1000)
+	bike:SetAttribute(NetContract.BikeAttributes.TrayTilt, r3(state.tilt))
 	bike:SetAttribute(NetContract.BikeAttributes.PhoIntegrity, math.floor(state.integrity * 10 + 0.5) / 10)
 	bike:SetAttribute(NetContract.BikeAttributes.PhoTemperature, math.floor(state.temperature * 10 + 0.5) / 10)
 	bike:SetAttribute(NetContract.BikeAttributes.LastDisturbanceReason, state.lastReason)
+	bike:SetAttribute("TrayRoll", r3(state.roll))
+	bike:SetAttribute("TrayPitch", r3(state.pitch))
+	bike:SetAttribute("SloshX", r3(state.sloshX))
+	bike:SetAttribute("SloshZ", r3(state.sloshZ))
+	bike:SetAttribute("TrayBounce", r3(state.bounceY))
+	bike:SetAttribute("SpillDirX", r3(state.spillDirX))
+	bike:SetAttribute("SpillDirZ", r3(state.spillDirZ))
+	bike:SetAttribute("InertiaX", r3(state.inertiaX))
+	bike:SetAttribute("InertiaZ", r3(state.inertiaZ))
 end
 
 local function resetPhoState()
 	state = PhoPhysics.newState()
-	passengerInputAxis = 0
-	prevVel = chassis.AssemblyLinearVelocity
-	prevForwardSpeed = 0
-	prevLook = chassis.CFrame.LookVector
-	lastReasonTime = {}
-	lastBumpModelHit = {}
+	inputAxisX, inputAxisZ = 0, 0
+	prevVel, prevForwardSpeed, prevLook = chassis.AssemblyLinearVelocity, 0, chassis.CFrame.LookVector
+	lastReasonTime, lastBumpModelHit = {}, {}
 	initialized = false
 	graceUntil = os.clock() + 0.7
 	bike:SetAttribute(NetContract.BikeAttributes.PhoneOpen, false)
@@ -33388,16 +33510,16 @@ end
 publishAttributes()
 
 local function canControlPassenger(player: Player): boolean
-	local soloActive = gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true
-	if soloActive then return true end
-	local passengerUid = bike:GetAttribute(NetContract.BikeAttributes.PassengerUserId) or 0
-	return passengerUid == 0 or player.UserId == passengerUid
+	if gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true then return true end
+	local pUid = bike:GetAttribute(NetContract.BikeAttributes.PassengerUserId) or 0
+	return pUid == 0 or player.UserId == pUid
 end
 
 remotes.PassengerBalanceInput.OnServerEvent:Connect(function(player: Player, payload: any)
 	if not canControlPassenger(player) then return end
 	if type(payload) ~= "table" or type(payload.inputAxis) ~= "number" then return end
-	passengerInputAxis = PhoPhysics.clampInput(payload.inputAxis)
+	inputAxisX = PhoPhysics.clampInput(payload.inputAxis)
+	inputAxisZ = if type(payload.inputAxisZ) == "number" then PhoPhysics.clampInput(payload.inputAxisZ) else 0
 	lastInputTime = os.clock()
 end)
 
@@ -33408,24 +33530,21 @@ remotes.TogglePhone.OnServerEvent:Connect(function(player: Player, payload: any)
 end)
 
 local function checkSpeedBumpProximity(pos: Vector3, planarSpeed: number, now: number): boolean
-	if not speedBumpsFolder or planarSpeed < 10 then return false end
+	if not speedBumpsFolder or planarSpeed < 9 then return false end
 	for _, bump in ipairs(speedBumpsFolder:GetChildren()) do
-		local hitTime = lastBumpModelHit[bump] or 0
-		if now - hitTime > 0.8 then
+		if now - (lastBumpModelHit[bump] or 0) > 0.75 then
 			if bump:IsA("Model") then
 				local cf, sz = bump:GetBoundingBox()
 				local half = sz * 0.5 + Vector3.new(0.5, 2.5, 1.0)
 				local rel = cf:PointToObjectSpace(pos)
 				if math.abs(rel.X) <= half.X and math.abs(rel.Y) <= half.Y and math.abs(rel.Z) <= half.Z then
-					lastBumpModelHit[bump] = now
-					return true
+					lastBumpModelHit[bump] = now; return true
 				end
 			elseif bump:IsA("BasePart") then
 				local rel = bump.CFrame:PointToObjectSpace(pos)
 				local half = bump.Size * 0.5 + Vector3.new(0.5, 2.5, 1.0)
 				if math.abs(rel.X) <= half.X and math.abs(rel.Y) <= half.Y and math.abs(rel.Z) <= half.Z then
-					lastBumpModelHit[bump] = now
-					return true
+					lastBumpModelHit[bump] = now; return true
 				end
 			end
 		end
@@ -33434,76 +33553,72 @@ local function checkSpeedBumpProximity(pos: Vector3, planarSpeed: number, now: n
 end
 
 RunService.Heartbeat:Connect(function(dt: number)
-	local clampedDt = math.clamp(dt, 1 / 240, 0.1)
+	local cDt = math.clamp(dt, 1 / 240, 0.08)
 	local now = os.clock()
 	if not initialized then
 		initialized = true
-		prevVel = chassis.AssemblyLinearVelocity
-		prevLook = chassis.CFrame.LookVector
+		prevVel, prevLook = chassis.AssemblyLinearVelocity, chassis.CFrame.LookVector
 		local fl0 = Vector3.new(prevLook.X, 0, prevLook.Z)
 		prevForwardSpeed = if fl0.Magnitude > 0.01 then prevVel:Dot(fl0.Unit) else 0
 		return
 	end
-	local activeInput = if (now - lastInputTime <= INPUT_TIMEOUT_SEC) then passengerInputAxis else 0
 
+	local activeX = if now - lastInputTime <= 0.35 then inputAxisX else 0
+	local activeZ = if now - lastInputTime <= 0.35 then inputAxisZ else 0
 	local vel = chassis.AssemblyLinearVelocity
 	local look = chassis.CFrame.LookVector
 	local flatLook = Vector3.new(look.X, 0, look.Z)
 	flatLook = if flatLook.Magnitude > 0.01 then flatLook.Unit else Vector3.new(0, 0, -1)
+	local flatRight = flatLook:Cross(Vector3.yAxis).Unit
 
 	local forwardSpeed = vel:Dot(flatLook)
 	local planarSpeed = Vector3.new(vel.X, 0, vel.Z).Magnitude
-	local forwardAccel = (forwardSpeed - prevForwardSpeed) / clampedDt
-	local velDelta = (vel - prevVel).Magnitude
-	local verticalDelta = vel.Y - prevVel.Y
+	local worldAccel = (vel - prevVel) / cDt
+	local forwardAccel = (forwardSpeed - prevForwardSpeed) / cDt
+	local velDelta, verticalDelta = (vel - prevVel).Magnitude, vel.Y - prevVel.Y
 
-	local flatPrevLook = Vector3.new(prevLook.X, 0, prevLook.Z)
-	flatPrevLook = if flatPrevLook.Magnitude > 0.01 then flatPrevLook.Unit else flatLook
-	local crossY = flatPrevLook:Cross(flatLook).Y
-	local dotL = math.clamp(flatPrevLook:Dot(flatLook), -1, 1)
-	local yawRate = math.atan2(crossY, dotL) / clampedDt
+	local flatPrev = Vector3.new(prevLook.X, 0, prevLook.Z)
+	flatPrev = if flatPrev.Magnitude > 0.01 then flatPrev.Unit else flatLook
+	local yawRate = math.atan2(flatPrev:Cross(flatLook).Y, math.clamp(flatPrev:Dot(flatLook), -1, 1)) / cDt
 
-	local impulse, reason = 0, "None"
+	local impulseX, impulseZ, verticalImp, accelX, accelZ = 0, 0, 0, 0, 0
+	local reason = "None"
 	if now >= graceUntil then
-		impulse, reason = PhoPhysics.detectDisturbance(
-		forwardAccel, planarSpeed, yawRate, verticalDelta, velDelta, altSideSign
-	)
-	end
+		accelX = math.clamp(worldAccel:Dot(flatRight), -65, 65)
+		accelZ = math.clamp(-forwardAccel, -65, 65)
+		local imp, detReason = PhoPhysics.detectDisturbance(forwardAccel, planarSpeed, yawRate, verticalDelta, velDelta, altSideSign)
+		reason = detReason
+		if detReason == "Collision" then impulseX = altSideSign * math.abs(imp) * 0.75; impulseZ = -math.abs(imp) * 0.85; verticalImp = 4.2
+		elseif detReason == "SpeedBump" then impulseX = altSideSign * math.abs(imp) * 0.55; impulseZ = -math.abs(imp) * 0.90; verticalImp = 5.5
+		elseif detReason == "HardBrake" then impulseX = altSideSign * math.abs(imp) * 0.30; impulseZ = -math.abs(imp) * 0.85
+		elseif detReason == "SharpTurn" then impulseX = imp * 0.85 end
 
-	if now >= graceUntil and reason == "None" and checkSpeedBumpProximity(chassis.Position, planarSpeed, now) then
-		local scale = math.clamp(planarSpeed / 22, 0.85, 1.55)
-		impulse = altSideSign * GameConfig.DISTURBANCE_GAINS.SpeedBump * scale
-		reason = "SpeedBump"
-	end
+		if reason == "None" and checkSpeedBumpProximity(chassis.Position, planarSpeed, now) then
+			local scale = math.clamp(planarSpeed / 20, 0.85, 1.65)
+			impulseX = altSideSign * GameConfig.DISTURBANCE_GAINS.SpeedBump * 0.55 * scale
+			impulseZ = -GameConfig.DISTURBANCE_GAINS.SpeedBump * 0.85 * scale
+			verticalImp = 4.8 * scale
+			reason = "SpeedBump"
+		end
 
-	if reason ~= "None" then
-		local lastT = lastReasonTime[reason] or 0
-		if now - lastT < GameConfig.DISTURBANCE_THRESHOLDS.CooldownSec then
-			impulse = 0
-			reason = "None"
-		else
-			lastReasonTime[reason] = now
-			altSideSign = -altSideSign
+		if reason ~= "None" then
+			if now - (lastReasonTime[reason] or 0) < GameConfig.DISTURBANCE_THRESHOLDS.CooldownSec then
+				impulseX, impulseZ, verticalImp, reason = 0, 0, 0, "None"
+			else
+				lastReasonTime[reason] = now; altSideSign = -altSideSign
+			end
 		end
 	end
 
 	local inTransit = gameState:GetAttribute(NetContract.GameStateAttributes.OrderPhase) == NetContract.OrderPhase.InTransit
 	local phoneOpen = bike:GetAttribute(NetContract.BikeAttributes.PhoneOpen) == true
+	state = PhoPhysics.step(state, {
+		dt = cDt, inTransit = inTransit, passengerInput = activeX, passengerInputZ = activeZ,
+		phoneOpen = phoneOpen, accelX = accelX, accelZ = accelZ, verticalImpulse = verticalImp,
+		disturbanceImpulse = impulseX, disturbanceImpulseZ = impulseZ, disturbanceReason = reason,
+	}).state
 
-	local res = PhoPhysics.step(state, {
-		dt = clampedDt,
-		inTransit = inTransit,
-		passengerInput = activeInput,
-		phoneOpen = phoneOpen,
-		disturbanceImpulse = impulse,
-		disturbanceReason = reason,
-	})
-	state = res.state
-
-	prevVel = vel
-	prevForwardSpeed = forwardSpeed
-	prevLook = look
-
+	prevVel, prevForwardSpeed, prevLook = vel, forwardSpeed, look
 	publishAttributes()
 end)
 ]]></ProtectedString>

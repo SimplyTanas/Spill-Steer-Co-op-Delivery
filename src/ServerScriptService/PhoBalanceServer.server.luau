@@ -1,6 +1,8 @@
 --!strict
 -- ServerScriptService/PhoBalanceServer.server.luau
--- Authoritative Pho bowl ("Tô Phở") physics, disturbance detection, Phone-open instability, and cooling.
+-- Runs real 2D coupled rigid-body tray + damped liquid slosh wave physics driven by
+-- genuine bike local horizontal acceleration (braking, launch, cornering), vertical SpeedBump jounce,
+-- wall collisions, and passenger 2D roll+pitch counter-tilting.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -17,7 +19,6 @@ local gameState = NetContract.EnsureGameState()
 local bike = workspace:WaitForChild("DeliveryBike") :: Model
 local chassis = bike:WaitForChild("Chassis") :: BasePart
 
--- Server-only BindableEvent so DeliveryLoopServer can cleanly refill/reset Pho state
 local resetEvent = ServerScriptService:FindFirstChild("ResetPhoState")
 if not resetEvent then
 	resetEvent = Instance.new("BindableEvent")
@@ -26,7 +27,7 @@ if not resetEvent then
 end
 
 local state: PhoPhysics.TrayState = PhoPhysics.newState()
-local passengerInputAxis = 0
+local inputAxisX, inputAxisZ = 0, 0
 local lastInputTime = 0
 local INPUT_TIMEOUT_SEC = 0.35
 
@@ -46,15 +47,26 @@ if tc then
 end
 
 local function publishAttributes()
-	bike:SetAttribute(NetContract.BikeAttributes.TrayTilt, math.floor(state.tilt * 1000 + 0.5) / 1000)
+	local r = function(v: number) return math.floor(v * 1000 + 0.5) / 1000 end
+	bike:SetAttribute(NetContract.BikeAttributes.TrayTilt, r(state.tilt))
 	bike:SetAttribute(NetContract.BikeAttributes.PhoIntegrity, math.floor(state.integrity * 10 + 0.5) / 10)
 	bike:SetAttribute(NetContract.BikeAttributes.PhoTemperature, math.floor(state.temperature * 10 + 0.5) / 10)
 	bike:SetAttribute(NetContract.BikeAttributes.LastDisturbanceReason, state.lastReason)
+	-- Extended 2D coupled liquid physics telemetry
+	bike:SetAttribute("TrayRoll", r(state.roll))
+	bike:SetAttribute("TrayPitch", r(state.pitch))
+	bike:SetAttribute("SloshX", r(state.sloshX))
+	bike:SetAttribute("SloshZ", r(state.sloshZ))
+	bike:SetAttribute("TrayBounce", r(state.bounceY))
+	bike:SetAttribute("SpillDirX", r(state.spillDirX))
+	bike:SetAttribute("SpillDirZ", r(state.spillDirZ))
+	bike:SetAttribute("InertiaX", r(state.inertiaX))
+	bike:SetAttribute("InertiaZ", r(state.inertiaZ))
 end
 
 local function resetPhoState()
 	state = PhoPhysics.newState()
-	passengerInputAxis = 0
+	inputAxisX, inputAxisZ = 0, 0
 	prevVel = chassis.AssemblyLinearVelocity
 	prevForwardSpeed = 0
 	prevLook = chassis.CFrame.LookVector
@@ -71,56 +83,46 @@ publishAttributes()
 
 local function canControlPassenger(player: Player): boolean
 	local soloActive = gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true
-	if soloActive then
-		return true
-	end
+	if soloActive then return true end
 	local passengerUid = bike:GetAttribute(NetContract.BikeAttributes.PassengerUserId) or 0
 	return passengerUid == 0 or player.UserId == passengerUid
 end
 
 remotes.PassengerBalanceInput.OnServerEvent:Connect(function(player: Player, payload: any)
-	if not canControlPassenger(player) then
-		return
+	if not canControlPassenger(player) then return end
+	if type(payload) ~= "table" or type(payload.inputAxis) ~= "number" then return end
+	inputAxisX = PhoPhysics.clampInput(payload.inputAxis)
+	if type(payload.inputAxisZ) == "number" then
+		inputAxisZ = PhoPhysics.clampInput(payload.inputAxisZ)
+	else
+		inputAxisZ = 0
 	end
-	if type(payload) ~= "table" or type(payload.inputAxis) ~= "number" then
-		return
-	end
-	passengerInputAxis = PhoPhysics.clampInput(payload.inputAxis)
 	lastInputTime = os.clock()
 end)
 
 remotes.TogglePhone.OnServerEvent:Connect(function(player: Player, payload: any)
-	if not canControlPassenger(player) then
-		return
-	end
-	if type(payload) ~= "table" or type(payload.isOpen) ~= "boolean" then
-		return
-	end
+	if not canControlPassenger(player) then return end
+	if type(payload) ~= "table" or type(payload.isOpen) ~= "boolean" then return end
 	bike:SetAttribute(NetContract.BikeAttributes.PhoneOpen, payload.isOpen)
 end)
 
 local function checkSpeedBumpProximity(pos: Vector3, planarSpeed: number, now: number): boolean
-	if not speedBumpsFolder or planarSpeed < 10 then
-		return false
-	end
+	if not speedBumpsFolder or planarSpeed < 9 then return false end
 	for _, bump in ipairs(speedBumpsFolder:GetChildren()) do
 		local hitTime = lastBumpModelHit[bump] or 0
-		if now - hitTime > 0.8 then
-			local bumpPos: Vector3? = nil
-			local bumpHalfSize = Vector3.new(8.5, 2.0, 2.2)
+		if now - hitTime > 0.75 then
 			if bump:IsA("Model") then
 				local cf, sz = bump:GetBoundingBox()
-				bumpPos = cf.Position
-				bumpHalfSize = sz * 0.5 + Vector3.new(0.5, 2.2, 0.8)
+				local half = sz * 0.5 + Vector3.new(0.5, 2.5, 1.0)
 				local rel = cf:PointToObjectSpace(pos)
-				if math.abs(rel.X) <= bumpHalfSize.X and math.abs(rel.Y) <= bumpHalfSize.Y and math.abs(rel.Z) <= bumpHalfSize.Z then
+				if math.abs(rel.X) <= half.X and math.abs(rel.Y) <= half.Y and math.abs(rel.Z) <= half.Z then
 					lastBumpModelHit[bump] = now
 					return true
 				end
 			elseif bump:IsA("BasePart") then
 				local rel = bump.CFrame:PointToObjectSpace(pos)
-				bumpHalfSize = bump.Size * 0.5 + Vector3.new(0.5, 2.2, 0.8)
-				if math.abs(rel.X) <= bumpHalfSize.X and math.abs(rel.Y) <= bumpHalfSize.Y and math.abs(rel.Z) <= bumpHalfSize.Z then
+				local half = bump.Size * 0.5 + Vector3.new(0.5, 2.5, 1.0)
+				if math.abs(rel.X) <= half.X and math.abs(rel.Y) <= half.Y and math.abs(rel.Z) <= half.Z then
 					lastBumpModelHit[bump] = now
 					return true
 				end
@@ -131,7 +133,7 @@ local function checkSpeedBumpProximity(pos: Vector3, planarSpeed: number, now: n
 end
 
 RunService.Heartbeat:Connect(function(dt: number)
-	local clampedDt = math.clamp(dt, 1 / 240, 0.1)
+	local clampedDt = math.clamp(dt, 1 / 240, 0.08)
 	local now = os.clock()
 
 	if not initialized then
@@ -143,64 +145,76 @@ RunService.Heartbeat:Connect(function(dt: number)
 		return
 	end
 
-	-- Expire stale input if client stops sending
-	local activeInput = if (now - lastInputTime <= INPUT_TIMEOUT_SEC) then passengerInputAxis else 0
+	local activeX = if (now - lastInputTime <= INPUT_TIMEOUT_SEC) then inputAxisX else 0
+	local activeZ = if (now - lastInputTime <= INPUT_TIMEOUT_SEC) then inputAxisZ else 0
 
 	local vel = chassis.AssemblyLinearVelocity
 	local look = chassis.CFrame.LookVector
 	local flatLook = Vector3.new(look.X, 0, look.Z)
-	if flatLook.Magnitude > 0.01 then
-		flatLook = flatLook.Unit
-	else
-		flatLook = Vector3.new(0, 0, -1)
-	end
+	flatLook = if flatLook.Magnitude > 0.01 then flatLook.Unit else Vector3.new(0, 0, -1)
+	local flatRight = flatLook:Cross(Vector3.yAxis).Unit
 
 	local forwardSpeed = vel:Dot(flatLook)
 	local planarSpeed = Vector3.new(vel.X, 0, vel.Z).Magnitude
+	local worldAccel = (vel - prevVel) / clampedDt
 	local forwardAccel = (forwardSpeed - prevForwardSpeed) / clampedDt
 	local velDelta = (vel - prevVel).Magnitude
 	local verticalDelta = vel.Y - prevVel.Y
 
-	-- Signed yaw rate around Y axis
+	-- Real local acceleration components for D'Alembert broth sloshing!
+	local rawAccelX = worldAccel:Dot(flatRight) -- +right
+	local rawAccelZ = -forwardAccel -- +backward (positive during hard braking so broth surges -Z forward!)
+
 	local flatPrevLook = Vector3.new(prevLook.X, 0, prevLook.Z)
-	if flatPrevLook.Magnitude < 0.01 then
-		flatPrevLook = flatLook
-	else
-		flatPrevLook = flatPrevLook.Unit
-	end
+	flatPrevLook = if flatPrevLook.Magnitude > 0.01 then flatPrevLook.Unit else flatLook
 	local crossY = flatPrevLook:Cross(flatLook).Y
 	local dotL = math.clamp(flatPrevLook:Dot(flatLook), -1, 1)
-	local yawDelta = math.atan2(crossY, dotL)
-	local yawRate = yawDelta / clampedDt
+	local yawRate = math.atan2(crossY, dotL) / clampedDt
 
-	local impulse, reason = 0, "None"
+	local impulseX, impulseZ, verticalImp = 0, 0, 0
+	local reason = "None"
+	local accelX, accelZ = 0, 0
+
 	if now >= graceUntil then
-		impulse, reason = PhoPhysics.detectDisturbance(
-			forwardAccel,
-			planarSpeed,
-			yawRate,
-			verticalDelta,
-			velDelta,
-			altSideSign
+		accelX = math.clamp(rawAccelX, -65, 65)
+		accelZ = math.clamp(rawAccelZ, -65, 65)
+
+		local imp, detReason = PhoPhysics.detectDisturbance(
+			forwardAccel, planarSpeed, yawRate, verticalDelta, velDelta, altSideSign
 		)
-	end
+		reason = detReason
+		if detReason == "Collision" then
+			impulseX = altSideSign * math.abs(imp) * 0.75
+			impulseZ = -math.abs(imp) * 0.85
+			verticalImp = 4.2
+		elseif detReason == "SpeedBump" then
+			impulseX = altSideSign * math.abs(imp) * 0.55
+			impulseZ = -math.abs(imp) * 0.90
+			verticalImp = 5.5
+		elseif detReason == "HardBrake" then
+			impulseX = altSideSign * math.abs(imp) * 0.30
+			impulseZ = -math.abs(imp) * 0.85 -- broth surges FORWARD toward driver!
+		elseif detReason == "SharpTurn" then
+			impulseX = imp * 0.85
+		end
 
-	-- Guaranteed crisp SpeedBump impulse when driving fast over beveled bumps
-	if now >= graceUntil and reason == "None" and checkSpeedBumpProximity(chassis.Position, planarSpeed, now) then
-		local scale = math.clamp(planarSpeed / 22, 0.85, 1.55)
-		impulse = altSideSign * GameConfig.DISTURBANCE_GAINS.SpeedBump * scale
-		reason = "SpeedBump"
-	end
+		if reason == "None" and checkSpeedBumpProximity(chassis.Position, planarSpeed, now) then
+			local scale = math.clamp(planarSpeed / 20, 0.85, 1.65)
+			impulseX = altSideSign * GameConfig.DISTURBANCE_GAINS.SpeedBump * 0.55 * scale
+			impulseZ = -GameConfig.DISTURBANCE_GAINS.SpeedBump * 0.85 * scale
+			verticalImp = 4.8 * scale
+			reason = "SpeedBump"
+		end
 
-	-- Per-category cooldown so a single bump/collision doesn't over-stack
-	if reason ~= "None" then
-		local lastT = lastReasonTime[reason] or 0
-		if now - lastT < GameConfig.DISTURBANCE_THRESHOLDS.CooldownSec then
-			impulse = 0
-			reason = "None"
-		else
-			lastReasonTime[reason] = now
-			altSideSign = -altSideSign -- alternate slosh direction playfully
+		if reason ~= "None" then
+			local lastT = lastReasonTime[reason] or 0
+			if now - lastT < GameConfig.DISTURBANCE_THRESHOLDS.CooldownSec then
+				impulseX, impulseZ, verticalImp = 0, 0, 0
+				reason = "None"
+			else
+				lastReasonTime[reason] = now
+				altSideSign = -altSideSign
+			end
 		end
 	end
 
@@ -210,9 +224,14 @@ RunService.Heartbeat:Connect(function(dt: number)
 	local res = PhoPhysics.step(state, {
 		dt = clampedDt,
 		inTransit = inTransit,
-		passengerInput = activeInput,
+		passengerInput = activeX,
+		passengerInputZ = activeZ,
 		phoneOpen = phoneOpen,
-		disturbanceImpulse = impulse,
+		accelX = accelX,
+		accelZ = accelZ,
+		verticalImpulse = verticalImp,
+		disturbanceImpulse = impulseX,
+		disturbanceImpulseZ = impulseZ,
 		disturbanceReason = reason,
 	})
 	state = res.state

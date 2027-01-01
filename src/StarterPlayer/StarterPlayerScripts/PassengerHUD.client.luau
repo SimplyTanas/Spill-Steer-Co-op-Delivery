@@ -242,6 +242,66 @@ tempLabel.TextSize = 15
 tempLabel.Text = "Nhiệt độ: 100°C"
 tempLabel.Parent = trayPanel
 
+-- Live 2D Circular Broth Slosh Spirit Level (floats cleanly right above TrayBalancePanel!)
+local sloshRadar = Instance.new("Frame")
+sloshRadar.Name = "SloshRadar2D"
+sloshRadar.AnchorPoint = Vector2.new(0, 1)
+sloshRadar.Position = UDim2.new(0, 16, 1, -156)
+sloshRadar.Size = UDim2.fromOffset(92, 92)
+sloshRadar.BackgroundColor3 = Color3.fromRGB(26, 28, 36)
+sloshRadar.BackgroundTransparency = 0.08
+sloshRadar.Parent = passRoot
+addCorner(sloshRadar, 46)
+addStroke(sloshRadar, Color3.fromRGB(248, 246, 238), 2.5)
+
+local spillRing = Instance.new("Frame")
+spillRing.Name = "SpillThresholdRing"
+spillRing.AnchorPoint = Vector2.new(0.5, 0.5)
+spillRing.Position = UDim2.fromScale(0.5, 0.5)
+spillRing.Size = UDim2.fromOffset(69, 69) -- 0.75 * 92
+spillRing.BackgroundTransparency = 1
+spillRing.Parent = sloshRadar
+addCorner(spillRing, 35)
+local spillRingStroke = Instance.new("UIStroke")
+spillRingStroke.Color = Color3.fromRGB(239, 68, 68)
+spillRingStroke.Thickness = 2
+spillRingStroke.Transparency = 0.25
+spillRingStroke.Parent = spillRing
+
+local gForceDot = Instance.new("Frame")
+gForceDot.Name = "InertiaGForceDot"
+gForceDot.AnchorPoint = Vector2.new(0.5, 0.5)
+gForceDot.Position = UDim2.fromScale(0.5, 0.5)
+gForceDot.Size = UDim2.fromOffset(10, 10)
+gForceDot.BackgroundColor3 = Color3.fromRGB(248, 250, 252)
+gForceDot.BackgroundTransparency = 0.2
+gForceDot.ZIndex = 2
+gForceDot.Parent = sloshRadar
+addCorner(gForceDot, 5)
+
+local brothBlob = Instance.new("Frame")
+brothBlob.Name = "BrothWaveBlob"
+brothBlob.AnchorPoint = Vector2.new(0.5, 0.5)
+brothBlob.Position = UDim2.fromScale(0.5, 0.5)
+brothBlob.Size = UDim2.fromOffset(22, 22)
+brothBlob.BackgroundColor3 = Color3.fromRGB(232, 168, 52)
+brothBlob.ZIndex = 3
+brothBlob.Parent = sloshRadar
+addCorner(brothBlob, 11)
+addStroke(brothBlob, Color3.fromRGB(255, 240, 190), 1.5)
+
+local radarLbl = Instance.new("TextLabel")
+radarLbl.AnchorPoint = Vector2.new(0.5, 1)
+radarLbl.Position = UDim2.new(0.5, 0, 1, -2)
+radarLbl.Size = UDim2.fromOffset(80, 14)
+radarLbl.BackgroundTransparency = 1
+radarLbl.Font = Enum.Font.GothamBold
+radarLbl.TextSize = 8
+radarLbl.TextColor3 = Color3.fromRGB(210, 218, 232)
+radarLbl.Text = "SÓNG 2D [↑↓]"
+radarLbl.ZIndex = 4
+radarLbl.Parent = sloshRadar
+
 --// 2. Bottom-Right 4 Vietnamese Quick Callouts + Phone/Minimap Toggle
 local calloutPanel = Instance.new("Frame")
 calloutPanel.Name = "CalloutPanel"
@@ -556,20 +616,32 @@ RunService.RenderStepped:Connect(function()
 	passRoot.Visible = show
 
 	local tilt = (bike:GetAttribute(NetContract.BikeAttributes.TrayTilt) or 0) :: number
+	local sloshX = (bike:GetAttribute("SloshX") or tilt) :: number
+	local sloshZ = (bike:GetAttribute("SloshZ") or 0) :: number
+	local inX = (bike:GetAttribute("InertiaX") or 0) :: number
+	local inZ = (bike:GetAttribute("InertiaZ") or 0) :: number
 	local integrity = (bike:GetAttribute(NetContract.BikeAttributes.PhoIntegrity) or 100) :: number
 	local temp = (bike:GetAttribute(NetContract.BikeAttributes.PhoTemperature) or 100) :: number
 	local phoneOpen = bike:GetAttribute(NetContract.BikeAttributes.PhoneOpen) == true
 	local reason = (bike:GetAttribute(NetContract.BikeAttributes.LastDisturbanceReason) or "None") :: string
 
+	local waveAmp = math.sqrt(sloshX * sloshX + sloshZ * sloshZ)
 	local frac = (math.clamp(tilt, -1, 1) + 1) * 0.5
 	tiltNeedle.Position = UDim2.fromScale(frac, 0.5)
-	if math.abs(tilt) >= GameConfig.SPILL_THRESHOLD then
-		tiltNeedle.BackgroundColor3 = Color3.fromRGB(255, 62, 62)
-	elseif math.abs(tilt) >= 0.45 then
-		tiltNeedle.BackgroundColor3 = Color3.fromRGB(255, 178, 56)
-	else
-		tiltNeedle.BackgroundColor3 = Color3.fromRGB(112, 240, 152)
-	end
+	local needleColor = if waveAmp >= GameConfig.SPILL_THRESHOLD
+		then Color3.fromRGB(255, 62, 62)
+		elseif waveAmp >= 0.45 then Color3.fromRGB(255, 178, 56)
+		else Color3.fromRGB(112, 240, 152)
+	tiltNeedle.BackgroundColor3 = needleColor
+
+	-- Update 2D circular broth wave crest & G-force inertia dot!
+	local rx = math.clamp(sloshX, -1, 1) * 0.40
+	local rz = math.clamp(sloshZ, -1, 1) * 0.40
+	brothBlob.Position = UDim2.fromScale(0.5 + rx, 0.5 + rz)
+	brothBlob.BackgroundColor3 = if waveAmp >= GameConfig.SPILL_THRESHOLD
+		then Color3.fromRGB(239, 68, 68)
+		else Color3.fromRGB(232, 168, 52)
+	gForceDot.Position = UDim2.fromScale(0.5 + math.clamp(inX, -1, 1) * 0.36, 0.5 + math.clamp(inZ, -1, 1) * 0.36)
 
 	integrityLabel.Text = string.format("Tô Phở: %.0f%%", integrity)
 	tempLabel.Text = string.format("Nhiệt độ: %.0f°C", temp)
