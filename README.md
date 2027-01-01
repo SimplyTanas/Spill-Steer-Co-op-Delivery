@@ -1,0 +1,83 @@
+# Spill & Steer: Co-op Delivery ("Giao Hàng Bất Ổn / Đừng Làm Đổ Phở!")
+
+Bản prototype test nhanh tính năng trong **Roblox Studio** cho game giao hàng co-op bất đối xứng 2 người trên một chiếc xe máy Cub cổ điển:
+- **Tài xế (ngồi trước):** Lái xe, tăng tốc, phanh, bẻ lái, bấm còi — **không có minimap và không có điểm đánh dấu nhà khách**.
+- **Phụ xe (ngồi sau):** Giữ thăng bằng **Tô Phở** chống lại lực quán tính, mở **Điện thoại / Bản đồ** để chỉ đường (nhưng càng mở lâu khay càng dễ nghiêng/đổ), và bấm **4 nút hô nhanh (Quick Callouts)** phát âm thanh + mũi tên nhấp nháy trên màn hình tài xế.
+- **Chế độ Test Solo (`SoloModeActive`):** Tự động bật khi chơi 1 người trong Studio *Play Solo* — cho phép 1 người tự thử đồng thời cả hai vai trò và nhấn `Tab` để chuyển góc nhìn (`Solo Kết Hợp` → `Góc Tài Xế (Mù Map)` → `Góc Phụ Xe`).
+
+![Concept Art](Pic/1.png)
+
+## Cách mở & chơi thử trong Roblox Studio
+
+1. Mở trực tiếp file [SpillSteerCoop.rbxlx](SpillSteerCoop.rbxlx) bằng **Roblox Studio**.
+2. Nhấn **Play (F5)** để test solo ngay tại **Quán Phở Gia Truyền**:
+   - Đi tới/ngồi lên xe máy `DeliveryBike` phía trước vạch xuất phát.
+   - Nhấn **`F`** (hoặc bấm nút **`[F] NHẬN ĐƠN PHỞ!`** / `ProximityPrompt`) tại ô xanh **Quán Phở** để bắt đầu đơn.
+   - Lái xe qua hẻm (2 góc cua 90°, đoạn chữ S, 4 gờ giảm tốc vàng-đen, ổ gà/vật cản) tới ô vàng **Khách Hàng**.
+   - Nhấn **`F`** để giao Phở và xem bảng chấm **1–5 sao** (tính theo **Độ nguyên vẹn 50%**, **Thời gian 25%**, **Nhiệt độ 25%**).
+   - Nhấn **`GIAO ĐƠN TIẾP THEO`** để reset xe + làm đầy lại tô Phở và chạy lượt mới.
+3. Để test **2 người co-op thật**: trong Studio chọn tab **Test** → **Clients and Servers** → `2 Players` → **Start**.
+
+## Bảng điều khiển
+
+| Phím / Thao tác | Vai trò | Chức năng |
+|---|---|---|
+| `W` / `A` / `S` / `D` | Tài xế | Tăng ga, bẻ lái, phanh / lùi xe |
+| `H` (hoặc nút `CÒI [H]`) | Tài xế | Bấm còi 3D (`AudioEmitter`) |
+| `R` (hoặc nút `DỰNG XE [R]`) | Tài xế / Phụ xe | Dựng lại xe nếu bị lật (không reset Phở/giờ) |
+| `F` (hoặc nút trên màn hình) | Chung | Nhận đơn tại Quán Phở / Giao đơn tại Khách Hàng |
+| `Q` / `E` / Kéo thanh trượt / Giữ chuột phải rê ngang | Phụ xe | Nghiêng khay chống quán tính giữ thăng bằng Tô Phở |
+| `M` (hoặc nút `[M] Điện thoại / Bản đồ`) | Phụ xe | Mở/đóng Smartphone GPS Minimap (**tăng độ bất ổn / trượt khay!**) |
+| `1` | Phụ xe | Hô nhanh: **`"Rẽ trái!"`** |
+| `2` | Phụ xe | Hô nhanh: **`"Rẽ phải!"`** |
+| `3` | Phụ xe | Hô nhanh: **`"Đi chậm lại!"`** |
+| `4` | Phụ xe | Hô nhanh: **`"Sắp đổ rồi!"`** |
+| `Tab` (hoặc nút góc trên trái) | Solo Test | Chuyển góc nhìn: `Solo Kết Hợp` → `Góc Tài Xế (Mù Map)` → `Góc Phụ Xe` |
+
+## Cấu trúc dự án
+
+```text
+Spill-Steer-Co-op-Delivery/
+├── SpillSteerCoop.rbxlx         # File Place Roblox Studio chạy trực tiếp
+├── default.project.json         # Cấu hình Rojo đồng bộ mã nguồn
+├── Pic/1.png                    # Ảnh concept nghệ thuật
+├── src/
+│   ├── ReplicatedStorage/
+│   │   ├── Shared/
+│   │   │   ├── GameConfig.luau        # Hằng số vật lý, callouts tiếng Việt, audio IDs miễn phí
+│   │   │   ├── NetContract.luau       # RemoteEvents, Attributes, Enum dùng chung
+│   │   │   ├── PhoPhysics.luau        # Toán học sóng sánh/đổ nước lèo, nguội nhiệt, phạt mở ĐT
+│   │   │   └── RatingCalculator.luau  # Công thức chấm điểm 1–5 sao
+│   │   └── Tests/
+│   │       └── CoreTests.luau         # Unit tests cho Shared modules
+│   ├── ServerScriptService/
+│   │   ├── VehicleServer.server.luau       # Xe máy 2 chỗ, DrivePlaneVelocity + SteerAngularVelocity, Còi, Reset
+│   │   ├── PhoBalanceServer.server.luau    # Mô phỏng Tô Phở server-authoritative & phát hiện gờ giảm tốc
+│   │   ├── CalloutServer.server.luau       # Kiểm tra vai trò & phát sóng 4 Quick Callouts
+│   │   └── DeliveryLoopServer.server.luau  # Vòng lặp Nhận đơn -> Giao -> 1–5 sao -> Reset
+│   └── StarterPlayer/StarterPlayerScripts/
+│       ├── AudioClient.luau                # Audio API hiện đại (AudioPlayer -> Wire -> AudioDeviceOutput)
+│       ├── BowlVisuals.client.luau         # Hoạt ảnh nghiêng khay 3D, mực nước lèo, khói nóng, bắn nước
+│       ├── InputSetup.client.luau          # Input Action System (InputContext/InputAction) + Q/E/Mouse/Tab
+│       ├── DriverHUD.client.luau           # HUD Tài xế (NO minimap/marker) + mũi tên/banner callout nhấp nháy
+│       ├── PassengerHUD.client.luau        # HUD Phụ xe, cân bằng khay, Smartphone Minimap, Modal 1–5 sao
+│       └── SoloModeClient.client.luau      # Thanh chuyển góc nhìn chế độ Solo Test
+└── tests/e2e/                              # Bộ kịch bản test E2E (Tiers 1, 3, 4 & runner)
+```
+
+## Kết quả kiểm thử đã xác nhận
+
+- **Unit Tests (`CoreTests`):** `8/8 PASS` (`CalloutsExact`, `NoDisturbStable`, `SpeedBumpSpills`, `CounterInertiaHelps`, `PhoneOpenDrains`, `TempCoolsAndClamps`, `RatingBands`, `RemotesCount`).
+- **Live Play Solo Verification (Roblox Studio):**
+  - `0` lỗi runtime trong Console Output.
+  - Spawn ổn định (`PhoIntegrity = 100%`, `PhoTemperature = 100°C`, `TrayTilt = 0`, `upY = 1.00`).
+  - Lái bằng phím **`W`** thực tế chạy thẳng 56 studs (`z = -4.0 → -60.0`), vượt **SpeedBump_1** (`maxY = 2.75`, phát hiện `SpeedBump`, mất nước lèo thực tế), xe vẫn thẳng đứng (`minUpY = 0.998`).
+  - Mở **Điện thoại / Bản đồ (`M`)** hiện minimap lộ trình + `Quán Phở` + `Khách Hàng` + mũi tên xe xoay trực tiếp, và làm **nghiêng khay / đổ Phở rõ rệt** (`tilt = 0.93`, `integrity: 100% → 43.4%` sau ~1.8s không giữ khay).
+  - Cả 4 **Quick Callouts** phát sóng đúng chữ tiếng Việt (`"Rẽ trái!"`, `"Rẽ phải!"`, `"Đi chậm lại!"`, `"Sắp đổ rồi!"`) + âm thanh + mũi tên nhấp nháy phía Tài xế.
+  - Nhấn **`Tab`** chuyển sang **`Góc Tài Xế (Mù Map)`** ẩn hoàn toàn `PassengerHUD` & `PhoneMinimap`.
+  - Hoàn tất giao hàng tại **Khách Hàng** mở bảng chấm **1–5 sao** và nút **`GIAO ĐƠN TIẾP THEO`** reset toàn bộ trạng thái về ban đầu.
+
+## Ghi chú kỹ thuật
+- Dự án sử dụng **Roblox Audio API mới** (`AudioPlayer`, `Wire`, `AudioEmitter`, `AudioDeviceOutput`) với các asset âm thanh miễn phí từ Creator Store.
+- Sử dụng **Input Action System** (`InputContext`, `InputAction`, `InputBinding`) kèm cơ chế tương thích bàn phím để chạy ổn định ngay cả khi chưa bật flag `PlayerScriptsUseInputActionSystem`.
+- Phản hồi vật lý xe sử dụng `LinearVelocity` mặt phẳng ngang (`VelocityConstraintMode = Plane`) + `AngularVelocity` trục Y + `AlignOrientation` giữ cân bằng xe, giúp **không bị lật/giật lùi** mà vẫn **nhún thật qua gờ giảm tốc** nhờ giữ tự do trục Y.
