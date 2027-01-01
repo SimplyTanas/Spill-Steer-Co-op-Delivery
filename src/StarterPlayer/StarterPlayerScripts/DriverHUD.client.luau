@@ -378,6 +378,9 @@ RunService.RenderStepped:Connect(function()
 		return
 	end -- compact order phase header visible for everyone
 
+	local bikeName = tostring(bike:GetAttribute("ActiveBikeName") or "Honda Dream II")
+	roleTag.Text = bikeName:gsub("Honda ", ""):gsub(" Nâu", ""):gsub(" Đỏ", ""):gsub(" Trắng", ""):gsub(" Đen Nhám", "") .. " • NO MAP"
+	if roleTag.Size.X.Offset < 124 then roleTag.Size = UDim2.fromOffset(124, 22) end
 	local spdKmh = (bike:GetAttribute("SpeedKmh") or math.floor(((bike:GetAttribute(NetContract.BikeAttributes.CurrentSpeed) or 0) :: number) * 1.45 + 0.5)) :: number
 	speedLabel.Text = string.format("%.0f", spdKmh)
 	local leanDeg = (bike:GetAttribute("BikeLean") or 0) :: number

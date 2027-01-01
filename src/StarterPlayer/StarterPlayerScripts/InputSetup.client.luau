@@ -12,6 +12,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("GameConfig"))
 local NetContract = require(Shared:WaitForChild("NetContract"))
 local DishCatalog = require(Shared:WaitForChild("DishCatalog"))
+local BikeCatalog = require(Shared:WaitForChild("BikeCatalog"))
 
 local _, remotes = NetContract.EnsureRemotes()
 local gameState = NetContract.EnsureGameState()
@@ -57,6 +58,15 @@ local function cycleSoloView()
 		nextMode = "PassengerFP"
 	end
 	localPlayer:SetAttribute("SoloViewMode", nextMode)
+end
+
+local lastBikeTime = 0
+local function cycleBike()
+	local now = os.clock()
+	if now - lastBikeTime < 0.25 then return end
+	lastBikeTime = now
+	local cur = tostring(bike:GetAttribute("ActiveBikeId") or "DREAM")
+	remotes.OrderAction:FireServer({ action = "SelectBike", bikeId = BikeCatalog.nextId(cur) })
 end
 
 local function cycleDish()
@@ -193,6 +203,7 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gp: boolean)
 	elseif kc == GameConfig.KEYBINDS.TogglePhone then togglePhone()
 	elseif kc == GameConfig.KEYBINDS.ResetBike then fireReset()
 	elseif kc == Enum.KeyCode.N then cycleDish()
+	elseif kc == Enum.KeyCode.B then cycleBike()
 	elseif kc == GameConfig.KEYBINDS.Interact then fireNearestOrderAction()
 	elseif kc == GameConfig.CALLOUTS.LEFT.keybind then fireCallout("LEFT")
 	elseif kc == GameConfig.CALLOUTS.RIGHT.keybind then fireCallout("RIGHT")

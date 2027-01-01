@@ -15,6 +15,8 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("GameConfig"))
 local NetContract = require(Shared:WaitForChild("NetContract"))
 local DishCatalog = require(Shared:WaitForChild("DishCatalog"))
+local BikeCatalog = require(Shared:WaitForChild("BikeCatalog"))
+local DashboardFactory = require(Shared:WaitForChild("DashboardFactory"))
 
 local gameState = NetContract.EnsureGameState()
 local bike = workspace:WaitForChild(GameConfig.ZONES.BikeModel) :: Model
@@ -350,43 +352,27 @@ local lastViewMode = ""
 local targetFov = 70
 
 local function update3DSpeedometer()
-	local dashPart = bike:FindFirstChild("SpeedometerScreen")
-	local dashGui = dashPart and dashPart:FindFirstChild("SpeedoSurfaceGui") :: SurfaceGui?
+	local vis = bike:FindFirstChild("ActiveBikeVisuals")
+	local dashPart = vis and vis:FindFirstChild("BikeDashScreen")
+	local dashGui = dashPart and dashPart:FindFirstChild("DashGui") :: SurfaceGui?
 	if not dashGui then return end
-	local bg = dashGui:FindFirstChild("Bg")
-	if not bg then return end
-	local kmhLbl = bg:FindFirstChild("KmhValue") :: TextLabel?
-	local stateLbl = bg:FindFirstChild("StateTag") :: TextLabel?
-	local kickLbl = bg:FindFirstChild("KickTag") :: TextLabel?
-	local barFill = bg:FindFirstChild("NitroTrack") and bg.NitroTrack:FindFirstChild("NitroFill") :: Frame?
-
-	local kmh = (bike:GetAttribute("SpeedKmh") or math.floor(((bike:GetAttribute(NetContract.BikeAttributes.CurrentSpeed) or 0) :: number) * 1.45 + 0.5)) :: number
-	local isDrifting = bike:GetAttribute("IsDrifting") == true
+	local bSpec = BikeCatalog.get(tostring(bike:GetAttribute("ActiveBikeId") or "DREAM"))
+	local spd = (bike:GetAttribute(NetContract.BikeAttributes.CurrentSpeed) or 0) :: number
+	local kmh = (bike:GetAttribute("SpeedKmh") or math.floor(spd * bSpec.speedToKmh + 0.5)) :: number
 	local isBoosting = bike:GetAttribute("IsBoosting") == true
-	local isBraking = bike:GetAttribute("IsBraking") == true
-	local kickDown = bike:GetAttribute("KickstandDown") == true
-	local fuel = (bike:GetAttribute("BoostFuel") or 100) :: number
-
-	if kmhLbl then
-		kmhLbl.Text = string.format("%03d", math.clamp(math.floor(kmh + 0.5), 0, 999))
-		kmhLbl.TextColor3 = if isBoosting then Color3.fromRGB(251, 146, 60)
-			elseif isDrifting then Color3.fromRGB(250, 204, 21)
-			else Color3.fromRGB(112, 246, 178)
-	end
-	if stateLbl then
-		if isDrifting then stateLbl.Text = "DRIFT!"; stateLbl.TextColor3 = Color3.fromRGB(251, 146, 60)
-		elseif isBoosting then stateLbl.Text = "BOOST!"; stateLbl.TextColor3 = Color3.fromRGB(56, 189, 248)
-		elseif isBraking then stateLbl.Text = "PHANH"; stateLbl.TextColor3 = Color3.fromRGB(248, 113, 113)
-		else stateLbl.Text = "SẴN SÀNG"; stateLbl.TextColor3 = Color3.fromRGB(168, 224, 198) end
-	end
-	if kickLbl then
-		kickLbl.Text = if kickDown then "CHỐNG: HẠ" else "CHỐNG: LÊN"
-		kickLbl.TextColor3 = if kickDown then Color3.fromRGB(251, 191, 36) else Color3.fromRGB(134, 239, 172)
-	end
-	if barFill then
-		barFill.Size = UDim2.fromScale(math.clamp(fuel / 100, 0, 1), 1)
-		barFill.BackgroundColor3 = if isBoosting then Color3.fromRGB(251, 146, 60) else Color3.fromRGB(56, 189, 248)
-	end
+	local steerDeg = (bike:GetAttribute("SteerAngleDeg") or 0) :: number
+	local maxEff = bSpec.maxSpeed * (if isBoosting then bSpec.boostSpeedMult else 1.0)
+	DashboardFactory.update(dashGui, {
+		kmh = kmh,
+		rpmFrac = math.clamp(spd / math.max(1, maxEff), 0, 1),
+		boostFuel = (bike:GetAttribute("BoostFuel") or 100) :: number,
+		isBoosting = isBoosting,
+		isDrifting = bike:GetAttribute("IsDrifting") == true,
+		isBraking = bike:GetAttribute("IsBraking") == true,
+		kickDown = bike:GetAttribute("KickstandDown") == true,
+		steer = -steerDeg / 28,
+		time = os.clock(),
+	})
 end
 
 RunService:BindToRenderStep("SpillSteerFirstPerson", Enum.RenderPriority.Camera.Value + 5, function(dt: number)
@@ -588,27 +574,38 @@ RunService:BindToRenderStep("SpillSteerFirstPerson", Enum.RenderPriority.Camera.
 		pBikeDot.Rotation = math.deg(math.atan2(cf.LookVector.X, -cf.LookVector.Z))
 		pWarn.BackgroundTransparency = if phoneOpen then (math.sin(now * 10) + 1) * 0.25 else 0.5
 	elseif isDrvFP then
-		-- Driver First-Person behind Cub handlebars + live 3D LCD Speedometer (NO MAP, NO PHONE!)
+		-- Driver First-Person behind ACTIVE detailed bike's Handlebar & unique Honda Dashboard (NO MAP!)
 		local isBoost = bike:GetAttribute("IsBoosting") == true
 		local speed = (bike:GetAttribute(NetContract.BikeAttributes.CurrentSpeed) or 0) :: number
-		local wantFov = if isBoost then 82 else (70 + math.clamp(speed / 52, 0, 1) * 5)
+		local bSpec = BikeCatalog.get(tostring(bike:GetAttribute("ActiveBikeId") or "DREAM"))
+		local wantFov = if isBoost then 82 else (70 + math.clamp(speed / bSpec.maxSpeed, 0, 1) * 5)
 		targetFov += (wantFov - targetFov) * math.min(1, cDt * 8)
 		camera.FieldOfView = targetFov
 
-		local camCF = cf * CFrame.new(0, 3.68 + bobY, -0.35) * CFrame.Angles(math.rad(-14), 0, 0)
+		local vis = bike:FindFirstChild("ActiveBikeVisuals")
+		local visHb = vis and vis:FindFirstChild("Handlebar") :: BasePart?
+		local visDash = vis and vis:FindFirstChild("BikeDashScreen") :: BasePart?
+		local camCF: CFrame
+		if visDash then
+			local dashLocal = cf:PointToObjectSpace(visDash.Position)
+			camCF = cf * CFrame.new(0, dashLocal.Y + 0.86 + bobY, dashLocal.Z + 1.56) * CFrame.Angles(math.rad(-18), 0, 0)
+		else
+			camCF = cf * CFrame.new(0, 3.68 + bobY, -0.35) * CFrame.Angles(math.rad(-14), 0, 0)
+		end
 		camera.CFrame = camCF
 
 		setModelVisible(passVM, false)
 		sgui.Enabled = false
 		dArmL.Transparency = 0; dHandL.Transparency = 0; dArmR.Transparency = 0; dHandR.Transparency = 0
 
-		local steerDeg = bike.FrontKnuckle.SteerHinge.CurrentAngle
-		local steerRad = math.rad(steerDeg * 0.45)
-		local barCF = cf * CFrame.new(0, 2.65, -1.65) * CFrame.Angles(0, steerRad, 0)
-		dHandL.CFrame = barCF * CFrame.new(-1.32, 0.05, 0.08)
-		dHandR.CFrame = barCF * CFrame.new(1.32, 0.05, 0.08)
-		dArmL.CFrame = CFrame.lookAt((camCF * CFrame.new(-1.0, -0.95, -0.1)).Position, dHandL.Position) * CFrame.new(0, 0, -0.58)
-		dArmR.CFrame = CFrame.lookAt((camCF * CFrame.new(1.0, -0.95, -0.1)).Position, dHandR.Position) * CFrame.new(0, 0, -0.58)
+		local steerDeg = (bike:GetAttribute("SteerAngleDeg") or 0) :: number
+		local barCF = if visHb then visHb.CFrame else (cf * CFrame.new(0, 2.65, -1.65) * CFrame.Angles(0, math.rad(steerDeg), 0))
+		local gripY = if bSpec.id == "DREAM" then 0.82 else -0.05
+		local gripZ = if bSpec.id == "DREAM" then 0.45 else 0.14
+		dHandL.CFrame = barCF * CFrame.new(-1.18, gripY, gripZ)
+		dHandR.CFrame = barCF * CFrame.new(1.18, gripY, gripZ)
+		dArmL.CFrame = CFrame.lookAt((camCF * CFrame.new(-1.02, -0.92, -0.10)).Position, dHandL.Position) * CFrame.new(0, 0, -0.58)
+		dArmR.CFrame = CFrame.lookAt((camCF * CFrame.new(1.02, -0.92, -0.10)).Position, dHandR.Position) * CFrame.new(0, 0, -0.58)
 	else
 		-- 3rd-person Combined Mode: hide viewmodels cleanly
 		setModelVisible(passVM, false)

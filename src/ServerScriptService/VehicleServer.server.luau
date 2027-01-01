@@ -1,11 +1,10 @@
 --!strict
 -- ServerScriptService/VehicleServer.server.luau
--- Realistic arcade motorbike physics:
---   * Longitudinal torque curve + aero drag + Shift Turbo Boost (with BoostFuel)
---   * Space Handbrake: hard stop when straight, juicy tail-out Drift + smoke + lean when steering!
---   * Animated 3D Kickstand ("Chân chống"): toggle via [K] when slow, auto-retracts cleanly on [W]
---   * Front/rear raycast suspension, puddle hydroplaning, centripetal lean, squat/dive pitch
---   * Prevents Spacebar from ejecting the driver while seated in DriverSeat!
+-- Realistic articulated 5-bike fleet physics:
+--   * Dynamic swap of detailed segmented MeshPart body/wheels/handlebar from ReplicatedStorage.BikeTemplates
+--   * Unique engine displacement, top speed, accel, braking, drift grip & lean per bike (BikeCatalog)
+--   * Real steering neck turn (Handlebar + FrontWheel yaw!) & rolling wheels (Front/Rear spin, locked on Space!)
+--   * Unique Dashboard gauge mounted on Handlebar + Shift Boost + Space Handbrake/Drift + Kickstand [K]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -14,6 +13,8 @@ local RunService = game:GetService("RunService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("GameConfig"))
 local NetContract = require(Shared:WaitForChild("NetContract"))
+local BikeCatalog = require(Shared:WaitForChild("BikeCatalog"))
+local DashboardFactory = require(Shared:WaitForChild("DashboardFactory"))
 
 local _, remotes = NetContract.EnsureRemotes()
 local gameState = NetContract.EnsureGameState()
@@ -33,37 +34,132 @@ local rearWheelHinge = rearWheel:WaitForChild("RearWheelHinge") :: HingeConstrai
 local hornPlayer = chassis:WaitForChild("HornPlayer") :: AudioPlayer
 local driveVel = chassis:FindFirstChild("DrivePlaneVelocity") :: LinearVelocity?
 local steerAng = chassis:FindFirstChild("SteerAngularVelocity") :: AngularVelocity?
+local bikeTemplates = ReplicatedStorage:WaitForChild("BikeTemplates") :: Folder
+
+-- Hide old blocky placeholder visuals while keeping Chassis, Seats, Tray/Pho, Kickstand & physics colliders intact!
+local HIDE_LEGACY_PARTS = {
+	BodyShell = true, LegShield = true, FrontApron = true, FrontBasket = true,
+	FrontFender = true, RearFender = true, HeadlightHousing = true, Headlight = true,
+	TailLight = true, HandlebarStem = true, Handlebar = true, Grip = true,
+	MirrorStem = true, Mirror = true, ExhaustPipe = true, RearRack = true,
+	Footrest = true, FrontWheel = true, FrontRim = true, RearWheel = true,
+	RearRim = true, SpeedometerHousing = true, SpeedometerScreen = true,
+}
+for _, ch in ipairs(bike:GetChildren()) do
+	if ch:IsA("BasePart") and HIDE_LEGACY_PARTS[ch.Name] then
+		ch.Transparency = 1
+		if ch.Name == "SpeedometerScreen" then
+			local sg = ch:FindFirstChildOfClass("SurfaceGui")
+			if sg then sg.Enabled = false end
+		end
+	end
+end
+
+-- Articulated active bike visual rig handles
+local visModel: Model? = nil
+local visBody: BasePart? = nil
+local visHb: BasePart? = nil
+local visFW: BasePart? = nil
+local visRW: BasePart? = nil
+local visHbWeld: Weld? = nil
+local visFwWeld: Weld? = nil
+local visRwWeld: Weld? = nil
+local hbBaseLocalCF = CFrame.new()
+local fwBaseLocalCF = CFrame.new()
+local rwBaseLocalCF = CFrame.new()
+local steerNeckLocalPos = Vector3.new(0, 1.0, -1.3)
+local activeSpec = BikeCatalog.get("DREAM")
+
+local function applyBikeVisual(bikeId: string)
+	local spec = BikeCatalog.get(bikeId)
+	activeSpec = spec
+	local tpl = bikeTemplates:FindFirstChild(spec.id) :: Model?
+	if not tpl then return end
+
+	if visModel then visModel:Destroy(); visModel = nil end
+	local container = Instance.new("Model")
+	container.Name = "ActiveBikeVisuals"
+	container.Parent = bike
+
+	local groundOffY = -1.80 -- Chassis center y=2.0 -> asphalt y=0.20!
+	local function clonePart(pName: string): BasePart?
+		local src = tpl:FindFirstChild(pName) :: BasePart?
+		if not src then return nil end
+		local c = src:Clone()
+		c.Anchored = false
+		c.CanCollide = false
+		c.CanQuery = false
+		c.CanTouch = false
+		c.Massless = true
+		c.CastShadow = true
+		c.Parent = container
+		return c
+	end
+
+	visBody = clonePart("Body")
+	visHb = clonePart("Handlebar")
+	visFW = clonePart("FrontWheel")
+	visRW = clonePart("RearWheel")
+	if not (visBody and visHb and visFW and visRW) then return end
+
+	local function groundCF(p: BasePart): CFrame
+		return CFrame.new(0, groundOffY, 0) * p.CFrame
+	end
+	local bCF = groundCF(visBody)
+	hbBaseLocalCF = groundCF(visHb)
+	fwBaseLocalCF = groundCF(visFW)
+	rwBaseLocalCF = groundCF(visRW)
+	steerNeckLocalPos = hbBaseLocalCF.Position + spec.handlebarSteerPivotOffset
+
+	local bw = Instance.new("Weld"); bw.Name = "VisBodyWeld"; bw.Part0 = chassis; bw.Part1 = visBody; bw.C0 = bCF; bw.Parent = visBody
+	visHbWeld = Instance.new("Weld"); visHbWeld.Name = "VisHandlebarWeld"; visHbWeld.Part0 = chassis; visHbWeld.Part1 = visHb; visHbWeld.C0 = hbBaseLocalCF; visHbWeld.Parent = visHb
+	visFwWeld = Instance.new("Weld"); visFwWeld.Name = "VisFrontWheelWeld"; visFwWeld.Part0 = chassis; visFwWeld.Part1 = visFW; visFwWeld.C0 = fwBaseLocalCF; visFwWeld.Parent = visFW
+	visRwWeld = Instance.new("Weld"); visRwWeld.Name = "VisRearWheelWeld"; visRwWeld.Part0 = chassis; visRwWeld.Part1 = visRW; visRwWeld.C0 = rwBaseLocalCF; visRwWeld.Parent = visRW
+
+	-- Place unique Honda Dashboard cleanly welded to visHb so it TURNS with the handlebars!
+	visHb.CFrame = chassis.CFrame * hbBaseLocalCF
+	DashboardFactory.mountOnHandlebar(container, spec, visHb)
+
+	visModel = container
+	bike:SetAttribute("ActiveBikeId", spec.id)
+	bike:SetAttribute("ActiveBikeName", spec.name)
+	bike:SetAttribute("ActiveBikeEngine", spec.engineLabel)
+end
+
+if bike:GetAttribute("ActiveBikeId") == nil then
+	bike:SetAttribute("ActiveBikeId", "DREAM")
+end
+applyBikeVisual(tostring(bike:GetAttribute("ActiveBikeId")))
+bike:GetAttributeChangedSignal("ActiveBikeId"):Connect(function()
+	local id = tostring(bike:GetAttribute("ActiveBikeId") or "DREAM")
+	if id ~= activeSpec.id then
+		applyBikeVisual(id)
+	end
+end)
 
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
 rayParams.IgnoreWater = false
 
-local vForward = 0
-local vLateral = 0
-local prevVForward = 0
-local smoothedLeanRad = 0
-local smoothedPitchRad = 0
-local lastYawRate = 0
-local lastHornTime = 0
-local lastResetTime = 0
+local vForward, vLateral, prevVForward = 0, 0, 0
+local smoothedLeanRad, smoothedPitchRad, lastYawRate = 0, 0, 0
+local visSteerRad = 0
+local wheelSpinRad = 0
+local lastHornTime, lastResetTime = 0, 0
 local lastResetByPlayer: { [number]: number } = {}
-local HORN_COOLDOWN = 0.25
-local RESET_COOLDOWN = 1.0
+local HORN_COOLDOWN, RESET_COOLDOWN = 0.25, 1.0
 
--- New driving controls state
 local handbrakeHeld = false
 local boostHeld = false
-local kickstandDown = true -- starts swung out/down on spawn!
-local kickstandAlpha = 1.0 -- 1 = deployed down, 0 = folded up
+local kickstandDown = true
+local kickstandAlpha = 1.0
 local boostFuel = 100.0
 local prevDriverHum: Humanoid? = nil
 
 local function refreshRayFilter()
 	local exclude: { Instance } = { bike }
 	for _, p in ipairs(Players:GetPlayers()) do
-		if p.Character then
-			table.insert(exclude, p.Character)
-		end
+		if p.Character then table.insert(exclude, p.Character) end
 	end
 	rayParams.FilterDescendantsInstances = exclude
 end
@@ -74,9 +170,7 @@ local function updateSoloMode()
 end
 
 Players.PlayerAdded:Connect(function(p)
-	p.CharacterAdded:Connect(function()
-		task.defer(refreshRayFilter)
-	end)
+	p.CharacterAdded:Connect(function() task.defer(refreshRayFilter) end)
 	updateSoloMode()
 end)
 Players.PlayerRemoving:Connect(function(p)
@@ -92,7 +186,6 @@ end
 
 local function onDriverOccupantChanged()
 	local hum = driverSeat.Occupant
-	-- Restore jumping for previous driver; disable jumping for active driver so Space = Handbrake/Drift!
 	if prevDriverHum and prevDriverHum ~= hum then
 		pcall(function() prevDriverHum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true) end)
 	end
@@ -103,7 +196,6 @@ local function onDriverOccupantChanged()
 		handbrakeHeld = false
 		boostHeld = false
 	end
-
 	local driverPlayer = getPlayerFromHumanoid(hum)
 	bike:SetAttribute(NetContract.BikeAttributes.DriverUserId, if driverPlayer then driverPlayer.UserId else 0)
 	pcall(function() chassis:SetNetworkOwner(driverPlayer) end)
@@ -137,8 +229,8 @@ bike:SetAttribute("IsDrifting", false)
 bike:SetAttribute("IsBoosting", false)
 bike:SetAttribute("BoostFuel", 100)
 bike:SetAttribute("KickstandDown", true)
+bike:SetAttribute("SteerAngleDeg", 0)
 
--- Handle Horn + Vehicle Controls (Handbrake / Boost / Kickstand) via DriverHorn remote (keeps RemoteSpecs == 8!)
 remotes.DriverHorn.OnServerEvent:Connect(function(player: Player, payload: any)
 	if type(payload) ~= "table" then return end
 	local soloActive = gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true
@@ -153,15 +245,10 @@ remotes.DriverHorn.OnServerEvent:Connect(function(player: Player, payload: any)
 		elseif payload.control == "Kickstand" then
 			local curSpeed = (bike:GetAttribute(NetContract.BikeAttributes.CurrentSpeed) or 0) :: number
 			if type(payload.state) == "boolean" then
-				if payload.state == false or curSpeed < 8 then
-					kickstandDown = payload.state
-				end
+				if payload.state == false or curSpeed < 8 then kickstandDown = payload.state end
 			else
-				if kickstandDown then
-					kickstandDown = false
-				elseif curSpeed < 8 then
-					kickstandDown = true
-				end
+				if kickstandDown then kickstandDown = false
+				elseif curSpeed < 8 then kickstandDown = true end
 			end
 		end
 		return
@@ -191,7 +278,7 @@ local function resetBikeUprightAtCurrentPos()
 			desc.AssemblyAngularVelocity = Vector3.zero
 		end
 	end
-	vForward, vLateral, prevVForward, smoothedLeanRad, smoothedPitchRad, lastYawRate = 0, 0, 0, 0, 0, 0
+	vForward, vLateral, prevVForward, smoothedLeanRad, smoothedPitchRad, lastYawRate, visSteerRad = 0, 0, 0, 0, 0, 0, 0
 	handbrakeHeld, boostHeld, boostFuel = false, false, 100
 	rearWheelHinge.AngularVelocity = 0
 	frontWheelHinge.AngularVelocity = 0
@@ -215,6 +302,7 @@ end)
 
 RunService.Heartbeat:Connect(function(dt: number)
 	local clampedDt = math.clamp(dt, 1 / 240, 0.08)
+	local spec = activeSpec
 	local hasDriver = driverSeat.Occupant ~= nil
 	local throttle = if hasDriver then driverSeat.ThrottleFloat else 0
 	local steer = if hasDriver then driverSeat.SteerFloat else 0
@@ -225,7 +313,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 	flatLook = if flatLook.Magnitude > 0.01 then flatLook.Unit else Vector3.new(0, 0, -1)
 	local flatRight = flatLook:Cross(Vector3.yAxis).Unit
 
-	-- 1) Front & Rear Suspension Raycasts + Puddle Hydroplane Detection
 	local restLen = GameConfig.SUSPENSION_REST_LENGTH or 2.0
 	local frontOrigin = cf:PointToWorldSpace(Vector3.new(0, 0.4, -2.35))
 	local rearOrigin = cf:PointToWorldSpace(Vector3.new(0, 0.4, 2.15))
@@ -238,7 +325,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 	local onPuddle = (hitF and hitF.Instance.Name:find("Puddle") ~= nil)
 		or (hitR and hitR.Instance.Name:find("Puddle") ~= nil)
 
-	-- 2) Decompose true chassis horizontal velocity into forward & lateral slip
 	local vel = chassis.AssemblyLinearVelocity
 	local realFwd = vel:Dot(flatLook)
 	local realLat = vel:Dot(flatRight)
@@ -249,19 +335,12 @@ RunService.Heartbeat:Connect(function(dt: number)
 	local isBoosting = false
 
 	if hasDriver then
-		-- Auto-retract kickstand cleanly when hitting gas!
 		if kickstandDown and math.abs(throttle) > 0.1 then
 			kickstandDown = false
 		end
+		if math.abs(realFwd - vForward) > 10 then vForward = vForward + (realFwd - vForward) * 0.65 end
+		if math.abs(realLat - vLateral) > 8 then vLateral = realLat end
 
-		if math.abs(realFwd - vForward) > 10 then
-			vForward = vForward + (realFwd - vForward) * 0.65
-		end
-		if math.abs(realLat - vLateral) > 8 then
-			vLateral = realLat
-		end
-
-		-- Determine Boost (Shift) & Handbrake/Drift (Space)
 		isBoosting = boostHeld and throttle > 0.05 and boostFuel > 1 and not handbrakeHeld and not kickstandDown
 		if isBoosting then
 			boostFuel = math.max(0, boostFuel - (GameConfig.BOOST_DRAIN_PER_SEC or 34) * clampedDt)
@@ -269,14 +348,13 @@ RunService.Heartbeat:Connect(function(dt: number)
 			boostFuel = math.min(100, boostFuel + (GameConfig.BOOST_REGEN_PER_SEC or 18) * clampedDt)
 		end
 
-		local maxSpd = GameConfig.MAX_SPEED * (if isBoosting then (GameConfig.BOOST_SPEED_MULT or 1.50) else 1.0)
-		local accelMult = if isBoosting then (GameConfig.BOOST_ACCEL_MULT or 1.65) else 1.0
+		local maxSpd = spec.maxSpeed * (if isBoosting then spec.boostSpeedMult else 1.0)
+		local accelMult = if isBoosting then spec.boostAccelMult else 1.0
 		local drag = (GameConfig.AERO_DRAG_COEFF or 0.0045) * vForward * math.abs(vForward)
 
 		local driftMin = GameConfig.DRIFT_MIN_SPEED or 10.0
 		if handbrakeHeld and math.abs(steer) > 0.08 and curPlanar >= driftMin then
-			isDrifting = true
-			isBraking = true
+			isDrifting = true; isBraking = true
 		elseif handbrakeHeld then
 			isBraking = true
 		elseif (throttle < -0.05 and vForward > 0.8) or (throttle > 0.05 and vForward < -0.8) then
@@ -284,35 +362,27 @@ RunService.Heartbeat:Connect(function(dt: number)
 		end
 
 		if isDrifting then
-			-- Gentle bleed while drifting so players can sweep around alley corners!
 			local driftDecel = (GameConfig.DRIFT_DECEL or 22.0) * (if onPuddle then 0.65 else 1.0)
-			if vForward > 0 then
-				vForward = math.max(0, vForward - driftDecel * clampedDt)
-			elseif vForward < 0 then
-				vForward = math.min(0, vForward + driftDecel * clampedDt)
-			end
+			if vForward > 0 then vForward = math.max(0, vForward - driftDecel * clampedDt)
+			elseif vForward < 0 then vForward = math.min(0, vForward + driftDecel * clampedDt) end
 		elseif handbrakeHeld then
-			-- Space straight: HARD STOP right down to 0!
-			local hbDecel = (GameConfig.HANDBRAKE_DECEL or 118.0) * (if onPuddle then 0.65 else 1.0)
-			if vForward > 0 then
-				vForward = math.max(0, vForward - hbDecel * clampedDt)
-			elseif vForward < 0 then
-				vForward = math.min(0, vForward + hbDecel * clampedDt)
-			end
+			local hbDecel = spec.handbrakeDecel * (if onPuddle then 0.65 else 1.0)
+			if vForward > 0 then vForward = math.max(0, vForward - hbDecel * clampedDt)
+			elseif vForward < 0 then vForward = math.min(0, vForward + hbDecel * clampedDt) end
 			vLateral *= math.exp(-12 * clampedDt)
 		elseif throttle > 0.05 then
 			if vForward < -0.5 then
-				vForward = math.min(0, vForward + (GameConfig.BRAKE_DECELERATION * (if onPuddle then 0.62 else 1.0)) * clampedDt)
+				vForward = math.min(0, vForward + (spec.brakeDecel * (if onPuddle then 0.62 else 1.0)) * clampedDt)
 			else
 				local torqueScale = math.clamp(1.15 - (vForward / maxSpd) * 0.55, 0.38, 1.18)
-				vForward += (GameConfig.ACCELERATION * accelMult * throttle * torqueScale - drag) * clampedDt
+				vForward += (spec.accel * accelMult * throttle * torqueScale - drag) * clampedDt
 				vForward = math.min(maxSpd, vForward)
 			end
 		elseif throttle < -0.05 then
 			if vForward > 0.5 then
-				vForward = math.max(0, vForward - (GameConfig.BRAKE_DECELERATION * (if onPuddle then 0.62 else 1.0)) * clampedDt)
+				vForward = math.max(0, vForward - (spec.brakeDecel * (if onPuddle then 0.62 else 1.0)) * clampedDt)
 			else
-				vForward = math.max(-GameConfig.REVERSE_MAX_SPEED, vForward - GameConfig.ACCELERATION * 0.65 * (-throttle) * clampedDt)
+				vForward = math.max(-GameConfig.REVERSE_MAX_SPEED, vForward - spec.accel * 0.65 * (-throttle) * clampedDt)
 			end
 		else
 			local rollRes = GameConfig.COAST_DECELERATION + math.abs(drag)
@@ -320,15 +390,14 @@ RunService.Heartbeat:Connect(function(dt: number)
 			elseif vForward < 0 then vForward = math.min(0, vForward + rollRes * clampedDt) end
 		end
 
-		-- Lateral tire grip (super low during Space+Steer drift!)
-		local grip = if isDrifting then (GameConfig.DRIFT_GRIP or 2.0)
+		local grip = if isDrifting then spec.driftGrip
 			elseif onPuddle then (GameConfig.TIRE_WET_GRIP or 3.8)
-			else (GameConfig.TIRE_LATERAL_GRIP or 9.5)
+			else spec.lateralGrip
 		if isBraking and not isDrifting then grip *= (GameConfig.TIRE_BRAKE_GRIP_SCALE or 0.72) end
 		vLateral *= math.exp(-grip * clampedDt)
 
 		local planarSpeed = math.sqrt(vForward * vForward + vLateral * vLateral)
-		local speedFrac = math.clamp(planarSpeed / GameConfig.MAX_SPEED, 0, 1)
+		local speedFrac = math.clamp(planarSpeed / spec.maxSpeed, 0, 1)
 		local steerScale = 1 - speedFrac * (1 - GameConfig.HIGH_SPEED_STEER_SCALE)
 		steerHinge.TargetAngle = -steer * GameConfig.MAX_STEER_ANGLE_DEG * (if isDrifting then 1.15 else steerScale)
 
@@ -355,47 +424,60 @@ RunService.Heartbeat:Connect(function(dt: number)
 		if steerAng then
 			local turnActive = math.abs(lastYawRate) > 0.03
 			steerAng.Enabled = turnActive
-			if turnActive then
-				steerAng.AngularVelocity = Vector3.new(0, lastYawRate, 0)
-			end
+			if turnActive then steerAng.AngularVelocity = Vector3.new(0, lastYawRate, 0) end
 		end
 	else
 		boostFuel = math.min(100, boostFuel + (GameConfig.BOOST_REGEN_PER_SEC or 18) * clampedDt)
-		vForward = realFwd
-		vLateral = realLat
+		vForward = realFwd; vLateral = realLat
 		lastYawRate = chassis.AssemblyAngularVelocity.Y
 		steerHinge.TargetAngle = 0
 		if driveVel then driveVel.Enabled = false end
 		if steerAng then steerAng.Enabled = false end
 	end
 
-	-- Smoothly animate 3D Kickstand ("Chân chống") swing OUT/DOWN vs FOLDED UP!
+	-- Articulated Steering Neck (bẻ cổ qua lại theo tay!) & Rolling Wheels (lăn bánh!)
+	local targetSteerRad = math.rad(-steer * 28 * (if isDrifting then 1.15 else 1.0))
+	visSteerRad += (targetSteerRad - visSteerRad) * math.min(1, clampedDt * 14)
+
+	local wheelAng = if handbrakeHeld and not isDrifting then 0 else -vForward / spec.wheelRadius
+	rearWheelHinge.AngularVelocity = wheelAng
+	frontWheelHinge.AngularVelocity = if handbrakeHeld then 0 else wheelAng
+	wheelSpinRad = (wheelSpinRad + wheelAng * clampedDt) % (math.pi * 2)
+
+	if visHbWeld and visFwWeld and visRwWeld then
+		local neckPivotCF = CFrame.new(steerNeckLocalPos) * CFrame.Angles(0, visSteerRad, 0) * CFrame.new(-steerNeckLocalPos)
+		visHbWeld.C0 = neckPivotCF * hbBaseLocalCF
+
+		-- Front wheel steers with handlebars around steering neck AND spins around its own X axle!
+		local fwCenter = fwBaseLocalCF.Position
+		local fwSteer = if spec.frontWheelSteers then neckPivotCF else CFrame.identity
+		visFwWeld.C0 = fwSteer * CFrame.new(fwCenter) * CFrame.Angles(wheelSpinRad, 0, 0) * CFrame.new(-fwCenter) * fwBaseLocalCF
+
+		-- Rear wheel spins cleanly around its own X axle!
+		local rwCenter = rwBaseLocalCF.Position
+		visRwWeld.C0 = CFrame.new(rwCenter) * CFrame.Angles(wheelSpinRad, 0, 0) * CFrame.new(-rwCenter) * rwBaseLocalCF
+	end
+
+	-- Animated 3D Kickstand ("Chân chống") swing OUT/DOWN vs FOLDED UP!
 	kickstandAlpha += ((if kickstandDown then 1 else 0) - kickstandAlpha) * math.min(1, clampedDt * 12)
 	local ksArm = bike:FindFirstChild("KickstandArm") :: BasePart?
 	local ksWeld = ksArm and ksArm:FindFirstChild("KickstandWeld") :: Weld?
 	if ksWeld then
-		-- Deployed: angled down/out touching asphalt on left (-X); Retracted: folded neatly flat back along chassis!
-		local deployCF = CFrame.new(-0.98, -0.82, 0.35) * CFrame.Angles(math.rad(-14), 0, math.rad(-26))
+		local deployCF = CFrame.new(-1.02, -0.96, 0.35) * CFrame.Angles(math.rad(-14), 0, math.rad(-26))
 		local retractCF = CFrame.new(-1.02, -0.28, 1.05) * CFrame.Angles(math.rad(-82), 0, math.rad(-6))
 		ksWeld.C0 = retractCF:Lerp(deployCF, kickstandAlpha)
 	end
 
-	-- Visual Drift smoke & Boost exhaust flame emitters
 	local driftSmoke = bike:FindFirstChild("DriftSmoke", true) :: ParticleEmitter?
 	if driftSmoke then driftSmoke.Enabled = isDrifting end
 	local boostFlame = bike:FindFirstChild("BoostFlame", true) :: ParticleEmitter?
 	if boostFlame then boostFlame.Enabled = isBoosting end
 
-	local wheelAng = if handbrakeHeld and not isDrifting then 0 else -vForward / GameConfig.WHEEL_RADIUS
-	rearWheelHinge.AngularVelocity = wheelAng
-	frontWheelHinge.AngularVelocity = if handbrakeHeld then 0 else wheelAng
-
-	-- 3) Real Dynamic Banking Roll Lean + Squat/Dive/Bump Pitch!
 	local longAccel = (vForward - prevVForward) / clampedDt
 	prevVForward = vForward
 	local latAccel = -vForward * lastYawRate
 
-	local maxLeanDeg = (GameConfig.MAX_TURN_LEAN_DEG or 24) + (if isDrifting then (GameConfig.DRIFT_EXTRA_LEAN_DEG or 8) else 0)
+	local maxLeanDeg = spec.maxLeanDeg + (if isDrifting then (GameConfig.DRIFT_EXTRA_LEAN_DEG or 8) else 0)
 	local maxLeanRad = math.rad(maxLeanDeg)
 	local driftLeanBonus = if isDrifting then math.sign(-lastYawRate) * math.rad(6) else 0
 	local targetLeanRad = math.clamp(math.atan2(latAccel, GameConfig.GRAVITY_LEAN_DIVISOR or 58) + driftLeanBonus, -maxLeanRad, maxLeanRad)
@@ -416,7 +498,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 	uprightStabilizer.PrimaryAxis = desiredUp
 
 	local planarSpeed = Vector3.new(vel.X, 0, vel.Z).Magnitude
-	local speedKmh = math.floor(planarSpeed * (GameConfig.SPEED_TO_KMH or 1.45) + 0.5)
+	local speedKmh = math.floor(planarSpeed * spec.speedToKmh + 0.5)
 	bike:SetAttribute(NetContract.BikeAttributes.CurrentSpeed, math.floor(planarSpeed * 10 + 0.5) / 10)
 	bike:SetAttribute("SpeedKmh", speedKmh)
 	bike:SetAttribute("BikeLean", math.floor(math.deg(smoothedLeanRad) * 10 + 0.5) / 10)
@@ -431,4 +513,5 @@ RunService.Heartbeat:Connect(function(dt: number)
 	bike:SetAttribute("IsBoosting", isBoosting)
 	bike:SetAttribute("BoostFuel", math.floor(boostFuel + 0.5))
 	bike:SetAttribute("KickstandDown", kickstandDown)
+	bike:SetAttribute("SteerAngleDeg", math.floor(math.deg(visSteerRad) * 10 + 0.5) / 10)
 end)

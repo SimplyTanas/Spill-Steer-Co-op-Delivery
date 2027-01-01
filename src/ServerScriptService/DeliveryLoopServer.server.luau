@@ -11,6 +11,7 @@ local GameConfig = require(Shared:WaitForChild("GameConfig"))
 local NetContract = require(Shared:WaitForChild("NetContract"))
 local RatingCalculator = require(Shared:WaitForChild("RatingCalculator"))
 local DishCatalog = require(Shared:WaitForChild("DishCatalog"))
+local BikeCatalog = require(Shared:WaitForChild("BikeCatalog"))
 
 local _, remotes = NetContract.EnsureRemotes()
 local gameState = NetContract.EnsureGameState()
@@ -39,6 +40,31 @@ local function setDish(dishId: string)
 end
 
 setDish("PHO")
+
+local function setBike(bikeId: string)
+	local bSpec = BikeCatalog.get(bikeId)
+	gameState:SetAttribute("ActiveBikeId", bSpec.id)
+	bike:SetAttribute("ActiveBikeId", bSpec.id)
+	bike:SetAttribute("ActiveBikeName", bSpec.name)
+	bike:SetAttribute("ActiveBikeEngine", bSpec.engineLabel)
+end
+
+setBike("DREAM")
+
+-- Hook Showroom ProximityPrompts so walking up to any of the 5 bikes switches immediately!
+local showroom = workspace:FindFirstChild("BikeShowroom")
+if showroom then
+	for _, d in ipairs(showroom:GetDescendants()) do
+		if d:IsA("ProximityPrompt") and d.Name == "SelectBikePrompt" then
+			d.Triggered:Connect(function(_player)
+				local bid = d:GetAttribute("BikeId")
+				if type(bid) == "string" then
+					setBike(bid)
+				end
+			end)
+		end
+	end
+end
 
 local function setPhase(phase: string)
 	gameState:SetAttribute(NetContract.GameStateAttributes.OrderPhase, phase)
@@ -176,6 +202,8 @@ remotes.OrderAction.OnServerEvent:Connect(function(player: Player, payload: any)
 	elseif action == "SelectDish" and type(payload.dishId) == "string" then
 		setDish(payload.dishId)
 		resetPhoEvent:Fire()
+	elseif action == "SelectBike" and type(payload.bikeId) == "string" then
+		setBike(payload.bikeId)
 	end
 end)
 

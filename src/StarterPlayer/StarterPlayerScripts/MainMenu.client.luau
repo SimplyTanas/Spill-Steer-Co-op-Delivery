@@ -16,6 +16,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("GameConfig"))
 local NetContract = require(Shared:WaitForChild("NetContract"))
 local DishCatalog = require(Shared:WaitForChild("DishCatalog"))
+local BikeCatalog = require(Shared:WaitForChild("BikeCatalog"))
 
 local _, remotes = NetContract.EnsureRemotes()
 local gameState = NetContract.EnsureGameState()
@@ -286,6 +287,43 @@ for i, did in ipairs(DishCatalog.ORDER) do
 	end)
 end
 
+--// Bottom-Center 5-Bike Selector Pill Bar (switch detailed drivable Honda model!)
+local bikeBar = Instance.new("Frame")
+bikeBar.Name = "MenuBikeSelector"
+bikeBar.AnchorPoint = Vector2.new(0.5, 1)
+bikeBar.Position = UDim2.new(0.5, 0, 1, -20)
+bikeBar.Size = UDim2.fromOffset(632, 68)
+bikeBar.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
+bikeBar.BackgroundTransparency = 0.08
+bikeBar.Parent = root
+addCorner(bikeBar, 14); addStroke(bikeBar, Color3.fromRGB(56, 189, 248), 2)
+
+local bikeBarTitle = Instance.new("TextLabel")
+bikeBarTitle.Position = UDim2.fromOffset(14, 4); bikeBarTitle.Size = UDim2.fromOffset(604, 18)
+bikeBarTitle.BackgroundTransparency = 1; bikeBarTitle.Font = Enum.Font.GothamBlack; bikeBarTitle.TextSize = 11
+bikeBarTitle.TextXAlignment = Enum.TextXAlignment.Left; bikeBarTitle.TextColor3 = Color3.fromRGB(186, 230, 253)
+bikeBarTitle.Text = "CHỌN XE GIAO HÀNG [B] — MỖI XE ĐỘNG CƠ & ĐỒNG HỒ RIÊNG!"
+bikeBarTitle.Parent = bikeBar
+
+local bikeBtns: { [string]: { btn: TextButton, col: Color3 } } = {}
+for i, bid in ipairs(BikeCatalog.ORDER) do
+	local bs = BikeCatalog.get(bid)
+	local b = Instance.new("TextButton")
+	b.Name = "BikeBtn_" .. bid
+	b.Position = UDim2.fromOffset(12 + (i - 1) * 123, 25)
+	b.Size = UDim2.fromOffset(115, 36)
+	b.BackgroundColor3 = Color3.fromRGB(40, 46, 62)
+	b.Font = Enum.Font.GothamBold; b.TextSize = 10; b.TextWrapped = true
+	b.TextColor3 = Color3.fromRGB(238, 242, 252)
+	b.Text = string.format("%s\n~%dkm/h", bs.shortName, math.floor(bs.maxSpeed * bs.speedToKmh + 0.5))
+	b.Parent = bikeBar
+	addCorner(b, 8)
+	bikeBtns[bid] = { btn = b, col = bs.badgeColor }
+	b.Activated:Connect(function()
+		remotes.OrderAction:FireServer({ action = "SelectBike", bikeId = bid })
+	end)
+end
+
 --// Modal Overlay: Guide (Hướng dẫn)
 local guideModal = Instance.new("Frame")
 guideModal.Name = "GuideModal"
@@ -518,6 +556,17 @@ RunService.RenderStepped:Connect(function()
 		else
 			b.BackgroundColor3 = Color3.fromRGB(44, 50, 64)
 			b.TextColor3 = Color3.fromRGB(238, 242, 252)
+		end
+	end
+
+	local curBike = tostring(bike:GetAttribute("ActiveBikeId") or "DREAM")
+	for bid, entry in pairs(bikeBtns) do
+		if curBike == bid then
+			entry.btn.BackgroundColor3 = entry.col
+			entry.btn.TextColor3 = Color3.fromRGB(16, 20, 28)
+		else
+			entry.btn.BackgroundColor3 = Color3.fromRGB(40, 46, 62)
+			entry.btn.TextColor3 = Color3.fromRGB(238, 242, 252)
 		end
 	end
 

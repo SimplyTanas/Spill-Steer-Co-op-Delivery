@@ -41,6 +41,7 @@ Khi vào game, màn hình Menu hiện trên nền **camera 3D xoay trực tiếp
 | `Space` | Tài xế | **Phanh tay / Drift:** giữ thẳng để dừng hẳn, kết hợp `A`/`D` khi chạy nhanh để **Drift** (khói lốp + nghiêng xe sâu, không bị bật khỏi yên) |
 | `Shift` (`Left`/`Right`) | Tài xế | **Tăng tốc (Boost):** tăng tốc độ tối đa (`x1.5`), lửa pô + FOV động, tiêu hao/tự hồi `BoostFuel` |
 | `K` (hoặc nút trên HUD) | Tài xế | **Chân chống 3D:** gạt xuống khi đỗ (`< 8 studs/s`) hoặc gạt lên (tự gạt lên khi nhấn `W` chạy) |
+| `B` (hoặc thanh chọn trong Menu / `E` tại Showroom) | Chung | **Đổi xe lái** giữa 5 mẫu (`Dream`, `Wave`, `Vision`, `Vario`, `SH`) kèm đồng hồ & động cơ riêng |
 | `H` (hoặc nút `CÒI [H]`) | Tài xế | Bấm còi 3D (`AudioEmitter`) |
 | `R` (hoặc nút `DỰNG XE [R]`) | Tài xế / Phụ xe | Dựng lại xe nếu bị lật (không reset Phở/giờ) |
 | `F` (hoặc nút trên màn hình) | Chung | Nhận đơn tại Quán Phở / Giao đơn tại Khách Hàng |
@@ -50,10 +51,19 @@ Khi vào game, màn hình Menu hiện trên nền **camera 3D xoay trực tiếp
 | `1`–`4` | Phụ xe | Hô nhanh: `"Rẽ trái!"`, `"Rẽ phải!"`, `"Đi chậm lại!"`, `"Sắp đổ rồi!"` |
 | `Tab` (hoặc nút góc trên trái) | Solo Test | Chuyển góc nhìn: **`Phụ Xe Góc 1 (Món + ĐT)`** → **`Tài Xế Góc 1 (Mù Map)`** → **`Solo Kết Hợp (Góc 3)`** |
 
-## Dàn 5 Xe Máy Trưng Bày (`Workspace.BikeShowroom`)
+## Dàn 5 Xe Máy Chi Tiết Chạy Thật (`BikeCatalog.luau` + `DashboardFactory.luau`)
 
-Cả 5 mẫu xe máy Việt Nam từ thư mục `Pic/` đã được dựng 3D (`generate_mesh`, tách sẵn 4 `MeshPart`: `Body`, `FrontWheel`, `RearWheel`, `Handlebar`) và xếp **hàng ngang** ngay sau vạch xuất phát (`z = 15.0`) kèm vạch đỗ & bảng tên:
-- **Dream Nâu** (`111150039985197`) • **Wave Đỏ** (`86326204529186`) • **Vision Trắng** (`134812370018704`) • **Vario Đen** (`86837164951823`) • **SH Trắng** (`101384671328882`).
+Cả 5 mẫu xe máy Việt Nam từ thư mục `Pic/` đều có template 3D chi tiết (`ReplicatedStorage.BikeTemplates`), **bẻ cổ lái qua lại theo tay (`Handlebar` + `FrontWheel` xoay quanh cổ lái)**, **2 bánh lăn thật (`FrontWheel`/`RearWheel` quay theo vận tốc, khóa khi bóp phanh `Space` thẳng)**, **động cơ riêng**, và **màn đồng hồ riêng theo đúng layout thật ngoài đời**:
+
+| Xe | Động cơ | Tốc độ tối đa | Đặc trưng & Màn đồng hồ riêng |
+|---|---|---|---|
+| **Honda Dream II Nâu** | `100cc 4-thì` | `46` (~`67 km/h`) | Dễ cân phở. Đồng hồ **analog `0–140` cổ điển** nền vàng ấm, kim cam, ODO cơ `048215`, số `N-1-2-3-4`. |
+| **Honda Wave Alpha Đỏ** | `110cc SOHC` | `54` (~`78 km/h`) | Cân bằng toàn diện. Đồng hồ **analog `0–160` thể thao đỏ**, vùng đỏ `100+`, số `N-1-2-3-4`. |
+| **Honda Vision Trắng** | `110cc eSP` | `58` (~`84 km/h`) | Êm ái (`sloshScale=0.86`). Đồng hồ **hybrid** (kim `0–140` trên + **LCD dưới** `ISS [A]`, `KEY`). |
+| **Honda Vario Đen Nhám** | `150cc eSP+` | `68` (~`99 km/h`) | Cực bốc, dễ Drift. Đồng hồ **full LCD âm bản đen-cyan**, `12.6V`, `ABS`, `TRIP 24.6`, thanh RPM. |
+| **Honda SH Trắng** | `160i ABS` | `74` (~`107 km/h`) | Nhanh nhất, phanh ABS siêu đầm. Màn **TFT đôi cao cấp**, `HSTC • ABS • 28°C`, `RoadSync`, `12.8V`. |
+
+- **Đổi xe mọi lúc:** nhấn phím **`B`**, chọn ở thanh **`CHỌN XE GIAO HÀNG`** trong Menu chính, hoặc lại gần bất kỳ xe nào trong `Workspace.BikeShowroom` bấm **`E` (`ProximityPrompt`)**.
 
 ## 5 Món Giao Hàng & Độ Khó Vật Lý (`DishCatalog.luau`)
 
@@ -75,6 +85,8 @@ Spill-Steer-Co-op-Delivery/
 ├── src/
 │   ├── ReplicatedStorage/
 │   │   ├── Shared/
+│   │   │   ├── BikeCatalog.luau       # Thông số động cơ, tốc độ, góc bẻ cổ & đồng hồ của 5 xe Honda
+│   │   │   ├── DashboardFactory.luau  # 5 màn đồng hồ riêng hoạt họa trực tiếp (analog/hybrid/LCD/TFT)
 │   │   │   ├── DishCatalog.luau       # Cấu hình 5 món ăn, độ khó rơi, hệ số thưởng
 │   │   │   ├── GameConfig.luau        # Hằng số vật lý, callouts tiếng Việt, audio IDs miễn phí
 │   │   │   ├── NetContract.luau       # RemoteEvents, Attributes, Enum dùng chung
