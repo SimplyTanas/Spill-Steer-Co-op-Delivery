@@ -87,6 +87,17 @@ local function fireHorn(active: boolean)
 	remotes.DriverHorn:FireServer({ active = active })
 end
 
+local lastKickstandTime = 0
+local function fireVehicleControl(control: string, state: boolean?)
+	if not isDriver() then return end
+	if control == "Kickstand" then
+		local now = os.clock()
+		if now - lastKickstandTime < 0.2 then return end
+		lastKickstandTime = now
+	end
+	remotes.DriverHorn:FireServer({ control = control, state = state })
+end
+
 local function fireReset()
 	if not isDriver() and not isPassenger() then return end
 	remotes.ResetBikeUpright:FireServer({})
@@ -144,6 +155,22 @@ bindAction("BalanceLeft", GameConfig.KEYBINDS.BalanceLeft, function() qHeld = tr
 bindAction("BalanceRight", GameConfig.KEYBINDS.BalanceRight, function() eHeld = true end, function() eHeld = false end)
 bindAction("BalanceForward", Enum.KeyCode.Up, function() upHeld = true end, function() upHeld = false end)
 bindAction("BalanceBack", Enum.KeyCode.Down, function() downHeld = true end, function() downHeld = false end)
+bindAction("Handbrake", GameConfig.KEYBINDS.Handbrake or Enum.KeyCode.Space, function() fireVehicleControl("Handbrake", true) end, function() fireVehicleControl("Handbrake", false) end)
+bindAction("Boost", GameConfig.KEYBINDS.Boost or Enum.KeyCode.LeftShift, function() fireVehicleControl("Boost", true) end, function() fireVehicleControl("Boost", false) end)
+bindAction("Kickstand", GameConfig.KEYBINDS.Kickstand or Enum.KeyCode.K, function() fireVehicleControl("Kickstand", nil) end)
+
+-- Ensure Spacebar NEVER ejects local player from DriverSeat (Space = Handbrake / Drift!)
+local driverSeat = bike:WaitForChild("DriverSeat") :: VehicleSeat
+local function syncJumpDisabled()
+	local char = localPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, driverSeat.Occupant ~= hum)
+	end
+end
+driverSeat:GetPropertyChangedSignal("Occupant"):Connect(syncJumpDisabled)
+localPlayer.CharacterAdded:Connect(function() task.defer(syncJumpDisabled) end)
+syncJumpDisabled()
 
 UserInputService.InputBegan:Connect(function(input: InputObject, gp: boolean)
 	local kc = input.KeyCode
@@ -151,11 +178,17 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gp: boolean)
 		if not UserInputService:GetFocusedTextBox() then cycleSoloView() end
 		return
 	end
+	if kc == Enum.KeyCode.Space and not UserInputService:GetFocusedTextBox() then
+		fireVehicleControl("Handbrake", true)
+		return
+	end
 	if gp then return end
 	if kc == GameConfig.KEYBINDS.BalanceLeft then qHeld = true
 	elseif kc == GameConfig.KEYBINDS.BalanceRight then eHeld = true
 	elseif kc == Enum.KeyCode.Up then upHeld = true
 	elseif kc == Enum.KeyCode.Down then downHeld = true
+	elseif kc == Enum.KeyCode.LeftShift or kc == Enum.KeyCode.RightShift then fireVehicleControl("Boost", true)
+	elseif kc == Enum.KeyCode.K then fireVehicleControl("Kickstand", nil)
 	elseif kc == GameConfig.KEYBINDS.Horn then fireHorn(true)
 	elseif kc == GameConfig.KEYBINDS.TogglePhone then togglePhone()
 	elseif kc == GameConfig.KEYBINDS.ResetBike then fireReset()
@@ -173,6 +206,8 @@ UserInputService.InputEnded:Connect(function(input: InputObject)
 	elseif kc == GameConfig.KEYBINDS.BalanceRight then eHeld = false
 	elseif kc == Enum.KeyCode.Up then upHeld = false
 	elseif kc == Enum.KeyCode.Down then downHeld = false
+	elseif kc == Enum.KeyCode.Space then fireVehicleControl("Handbrake", false)
+	elseif kc == Enum.KeyCode.LeftShift or kc == Enum.KeyCode.RightShift then fireVehicleControl("Boost", false)
 	elseif kc == GameConfig.KEYBINDS.Horn then fireHorn(false) end
 end)
 

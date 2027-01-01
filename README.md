@@ -38,6 +38,9 @@ Khi vào game, màn hình Menu hiện trên nền **camera 3D xoay trực tiếp
 |---|---|---|
 | `P` (hoặc nút `[P] MENU`) | Chung | Mở / đóng Menu chính (chọn vai trò, chọn món, hướng dẫn, cài đặt) |
 | `W` / `A` / `S` / `D` | Tài xế | Tăng ga, bẻ lái, phanh / lùi xe |
+| `Space` | Tài xế | **Phanh tay / Drift:** giữ thẳng để dừng hẳn, kết hợp `A`/`D` khi chạy nhanh để **Drift** (khói lốp + nghiêng xe sâu, không bị bật khỏi yên) |
+| `Shift` (`Left`/`Right`) | Tài xế | **Tăng tốc (Boost):** tăng tốc độ tối đa (`x1.5`), lửa pô + FOV động, tiêu hao/tự hồi `BoostFuel` |
+| `K` (hoặc nút trên HUD) | Tài xế | **Chân chống 3D:** gạt xuống khi đỗ (`< 8 studs/s`) hoặc gạt lên (tự gạt lên khi nhấn `W` chạy) |
 | `H` (hoặc nút `CÒI [H]`) | Tài xế | Bấm còi 3D (`AudioEmitter`) |
 | `R` (hoặc nút `DỰNG XE [R]`) | Tài xế / Phụ xe | Dựng lại xe nếu bị lật (không reset Phở/giờ) |
 | `F` (hoặc nút trên màn hình) | Chung | Nhận đơn tại Quán Phở / Giao đơn tại Khách Hàng |
@@ -46,6 +49,11 @@ Khi vào game, màn hình Menu hiện trên nền **camera 3D xoay trực tiếp
 | `N` (hoặc thanh chọn góc trên phải) | Chung | Đổi giữa **5 món ăn** với độ khó rơi & vật lý riêng biệt |
 | `1`–`4` | Phụ xe | Hô nhanh: `"Rẽ trái!"`, `"Rẽ phải!"`, `"Đi chậm lại!"`, `"Sắp đổ rồi!"` |
 | `Tab` (hoặc nút góc trên trái) | Solo Test | Chuyển góc nhìn: **`Phụ Xe Góc 1 (Món + ĐT)`** → **`Tài Xế Góc 1 (Mù Map)`** → **`Solo Kết Hợp (Góc 3)`** |
+
+## Dàn 5 Xe Máy Trưng Bày (`Workspace.BikeShowroom`)
+
+Cả 5 mẫu xe máy Việt Nam từ thư mục `Pic/` đã được dựng 3D (`generate_mesh`, tách sẵn 4 `MeshPart`: `Body`, `FrontWheel`, `RearWheel`, `Handlebar`) và xếp **hàng ngang** ngay sau vạch xuất phát (`z = 15.0`) kèm vạch đỗ & bảng tên:
+- **Dream Nâu** (`111150039985197`) • **Wave Đỏ** (`86326204529186`) • **Vision Trắng** (`134812370018704`) • **Vario Đen** (`86837164951823`) • **SH Trắng** (`101384671328882`).
 
 ## 5 Món Giao Hàng & Độ Khó Vật Lý (`DishCatalog.luau`)
 

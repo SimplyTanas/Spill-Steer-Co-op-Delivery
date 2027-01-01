@@ -24,13 +24,25 @@ local GameConfig = {}
 GameConfig.MAX_SPEED = 52 -- studs/s forward top speed
 GameConfig.REVERSE_MAX_SPEED = 18 -- studs/s reverse top speed
 GameConfig.ACCELERATION = 42 -- studs/s^2 peak launch accel (tapers naturally with speed)
-GameConfig.BRAKE_DECELERATION = 72 -- studs/s^2 max braking force
+GameConfig.BRAKE_DECELERATION = 72 -- studs/s^2 normal S-brake force
+GameConfig.HANDBRAKE_DECEL = 118 -- studs/s^2 Space handbrake stopping force
 GameConfig.COAST_DECELERATION = 12 -- studs/s^2 rolling resistance
 GameConfig.AERO_DRAG_COEFF = 0.0045 -- quadratic aerodynamic drag
+
+GameConfig.BOOST_SPEED_MULT = 1.50 -- Shift boost top speed multiplier
+GameConfig.BOOST_ACCEL_MULT = 1.65 -- Shift boost accel multiplier
+GameConfig.BOOST_DRAIN_PER_SEC = 34.0 -- nitro drain/s while holding Shift
+GameConfig.BOOST_REGEN_PER_SEC = 18.0 -- nitro recharge/s while off Shift
 
 GameConfig.TIRE_LATERAL_GRIP = 9.5 -- lateral friction (1/s) keeping tires tracking on dry asphalt
 GameConfig.TIRE_WET_GRIP = 3.8 -- hydroplane reduced lateral grip on road puddles
 GameConfig.TIRE_BRAKE_GRIP_SCALE = 0.72 -- slight tail-slip when hard braking while turning
+GameConfig.DRIFT_MIN_SPEED = 10.0 -- minimum studs/s to enter Space+Steer drift
+GameConfig.DRIFT_GRIP = 2.0 -- low lateral grip during Space+Steer drift
+GameConfig.DRIFT_YAW_MULT = 1.55 -- tighter tail-whip yaw rate while drifting
+GameConfig.DRIFT_DECEL = 22.0 -- gentle speed bleed while holding a corner drift
+GameConfig.DRIFT_EXTRA_LEAN_DEG = 8.0 -- extra bank lean angle when drifting
+GameConfig.SPEED_TO_KMH = 1.45 -- visual speedometer conversion (52 studs/s ≈ 75 km/h)
 
 GameConfig.SUSPENSION_REST_LENGTH = 2.0 -- target ground clearance from Chassis center (studs)
 GameConfig.SUSPENSION_STIFFNESS = 52.0 -- Hooke spring constant (accel per stud compression)
@@ -206,6 +218,9 @@ GameConfig.KEYBINDS = {
 	TogglePhone = Enum.KeyCode.M,
 	ResetBike = Enum.KeyCode.R,
 	SwitchSoloView = Enum.KeyCode.Tab,
+	Handbrake = Enum.KeyCode.Space,
+	Boost = Enum.KeyCode.LeftShift,
+	Kickstand = Enum.KeyCode.K,
 }
 
 --// 9. Verified Free Creator Store Audio Assets (Audio API: AudioPlayer.Asset)

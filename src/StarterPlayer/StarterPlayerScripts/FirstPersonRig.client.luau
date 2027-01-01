@@ -347,9 +347,51 @@ end
 local phoneLiftAlpha = 0 -- 0 = tucked low, 1 = raised right in front of face
 local visRoll, visPitch, visSloshX, visSloshZ, visBounce = 0, 0, 0, 0, 0
 local lastViewMode = ""
+local targetFov = 70
+
+local function update3DSpeedometer()
+	local dashPart = bike:FindFirstChild("SpeedometerScreen")
+	local dashGui = dashPart and dashPart:FindFirstChild("SpeedoSurfaceGui") :: SurfaceGui?
+	if not dashGui then return end
+	local bg = dashGui:FindFirstChild("Bg")
+	if not bg then return end
+	local kmhLbl = bg:FindFirstChild("KmhValue") :: TextLabel?
+	local stateLbl = bg:FindFirstChild("StateTag") :: TextLabel?
+	local kickLbl = bg:FindFirstChild("KickTag") :: TextLabel?
+	local barFill = bg:FindFirstChild("NitroTrack") and bg.NitroTrack:FindFirstChild("NitroFill") :: Frame?
+
+	local kmh = (bike:GetAttribute("SpeedKmh") or math.floor(((bike:GetAttribute(NetContract.BikeAttributes.CurrentSpeed) or 0) :: number) * 1.45 + 0.5)) :: number
+	local isDrifting = bike:GetAttribute("IsDrifting") == true
+	local isBoosting = bike:GetAttribute("IsBoosting") == true
+	local isBraking = bike:GetAttribute("IsBraking") == true
+	local kickDown = bike:GetAttribute("KickstandDown") == true
+	local fuel = (bike:GetAttribute("BoostFuel") or 100) :: number
+
+	if kmhLbl then
+		kmhLbl.Text = string.format("%03d", math.clamp(math.floor(kmh + 0.5), 0, 999))
+		kmhLbl.TextColor3 = if isBoosting then Color3.fromRGB(251, 146, 60)
+			elseif isDrifting then Color3.fromRGB(250, 204, 21)
+			else Color3.fromRGB(112, 246, 178)
+	end
+	if stateLbl then
+		if isDrifting then stateLbl.Text = "DRIFT!"; stateLbl.TextColor3 = Color3.fromRGB(251, 146, 60)
+		elseif isBoosting then stateLbl.Text = "BOOST!"; stateLbl.TextColor3 = Color3.fromRGB(56, 189, 248)
+		elseif isBraking then stateLbl.Text = "PHANH"; stateLbl.TextColor3 = Color3.fromRGB(248, 113, 113)
+		else stateLbl.Text = "SẴN SÀNG"; stateLbl.TextColor3 = Color3.fromRGB(168, 224, 198) end
+	end
+	if kickLbl then
+		kickLbl.Text = if kickDown then "CHỐNG: HẠ" else "CHỐNG: LÊN"
+		kickLbl.TextColor3 = if kickDown then Color3.fromRGB(251, 191, 36) else Color3.fromRGB(134, 239, 172)
+	end
+	if barFill then
+		barFill.Size = UDim2.fromScale(math.clamp(fuel / 100, 0, 1), 1)
+		barFill.BackgroundColor3 = if isBoosting then Color3.fromRGB(251, 146, 60) else Color3.fromRGB(56, 189, 248)
+	end
+end
 
 RunService:BindToRenderStep("SpillSteerFirstPerson", Enum.RenderPriority.Camera.Value + 5, function(dt: number)
 	local cDt = math.min(dt, 0.08)
+	update3DSpeedometer()
 	camera = workspace.CurrentCamera
 	if not camera then return end
 	if passVM.Parent ~= camera then passVM.Parent = camera end
@@ -546,8 +588,14 @@ RunService:BindToRenderStep("SpillSteerFirstPerson", Enum.RenderPriority.Camera.
 		pBikeDot.Rotation = math.deg(math.atan2(cf.LookVector.X, -cf.LookVector.Z))
 		pWarn.BackgroundTransparency = if phoneOpen then (math.sin(now * 10) + 1) * 0.25 else 0.5
 	elseif isDrvFP then
-		-- Driver First-Person behind Cub handlebars (NO MAP, NO PHONE!)
-		local camCF = cf * CFrame.new(0, 3.75 + bobY, -0.25) * CFrame.Angles(math.rad(-9), 0, 0)
+		-- Driver First-Person behind Cub handlebars + live 3D LCD Speedometer (NO MAP, NO PHONE!)
+		local isBoost = bike:GetAttribute("IsBoosting") == true
+		local speed = (bike:GetAttribute(NetContract.BikeAttributes.CurrentSpeed) or 0) :: number
+		local wantFov = if isBoost then 82 else (70 + math.clamp(speed / 52, 0, 1) * 5)
+		targetFov += (wantFov - targetFov) * math.min(1, cDt * 8)
+		camera.FieldOfView = targetFov
+
+		local camCF = cf * CFrame.new(0, 3.68 + bobY, -0.35) * CFrame.Angles(math.rad(-14), 0, 0)
 		camera.CFrame = camCF
 
 		setModelVisible(passVM, false)

@@ -66,14 +66,14 @@ statusLabel.TextSize = 15
 statusLabel.Text = "Chờ nhận đơn • 0.0s"
 statusLabel.Parent = statusBar
 
--- Bottom-Left Driver Instrument Cluster (Speed + Horn + Reset)
+-- Bottom-Left Driver Instrument Cluster (KM/H Speed + Nitro + Drift/Brake/Kickstand + Horn + Reset)
 local dash = Instance.new("Frame")
 dash.Name = "DriverDashboard"
 dash.AnchorPoint = Vector2.new(0, 1)
 dash.Position = UDim2.new(0, 16, 1, -16)
-dash.Size = UDim2.fromOffset(240, 128)
-dash.BackgroundColor3 = Color3.fromRGB(26, 28, 34)
-dash.BackgroundTransparency = 0.1
+dash.Size = UDim2.fromOffset(252, 162)
+dash.BackgroundColor3 = Color3.fromRGB(22, 26, 34)
+dash.BackgroundTransparency = 0.08
 dash.Parent = gui
 addCorner(dash, 14)
 addStroke(dash, Color3.fromRGB(52, 199, 105), 2.5)
@@ -90,33 +90,47 @@ roleTag.Text = "TÀI XẾ (NO MAP)"
 roleTag.Parent = dash
 addCorner(roleTag, 6)
 
+local stateBadge = Instance.new("TextLabel")
+stateBadge.Name = "DriveStateBadge"
+stateBadge.AnchorPoint = Vector2.new(1, 0)
+stateBadge.Position = UDim2.new(1, -10, 0, 8)
+stateBadge.Size = UDim2.fromOffset(112, 22)
+stateBadge.BackgroundColor3 = Color3.fromRGB(239, 68, 68)
+stateBadge.Font = Enum.Font.GothamBlack
+stateBadge.TextSize = 10
+stateBadge.TextColor3 = Color3.new(1, 1, 1)
+stateBadge.Text = "DRIFT!"
+stateBadge.Visible = false
+stateBadge.Parent = dash
+addCorner(stateBadge, 6)
+
 local speedLabel = Instance.new("TextLabel")
 speedLabel.Name = "SpeedLabel"
-speedLabel.Size = UDim2.fromOffset(120, 44)
-speedLabel.Position = UDim2.fromOffset(12, 34)
+speedLabel.Size = UDim2.fromOffset(110, 44)
+speedLabel.Position = UDim2.fromOffset(12, 32)
 speedLabel.BackgroundTransparency = 1
 speedLabel.Font = Enum.Font.GothamBlack
 speedLabel.TextXAlignment = Enum.TextXAlignment.Left
 speedLabel.TextColor3 = Color3.fromRGB(255, 232, 140)
-speedLabel.TextSize = 32
+speedLabel.TextSize = 36
 speedLabel.Text = "0"
 speedLabel.Parent = dash
 
 local speedUnit = Instance.new("TextLabel")
 speedUnit.Size = UDim2.fromOffset(110, 22)
-speedUnit.Position = UDim2.fromOffset(92, 42)
+speedUnit.Position = UDim2.fromOffset(92, 38)
 speedUnit.BackgroundTransparency = 1
-speedUnit.Font = Enum.Font.GothamMedium
+speedUnit.Font = Enum.Font.GothamBold
 speedUnit.TextXAlignment = Enum.TextXAlignment.Left
-speedUnit.TextColor3 = Color3.fromRGB(190, 196, 208)
-speedUnit.TextSize = 12
-speedUnit.Text = "studs/s"
+speedUnit.TextColor3 = Color3.fromRGB(210, 218, 232)
+speedUnit.TextSize = 13
+speedUnit.Text = "KM/H"
 speedUnit.Parent = dash
 
 local leanLabel = Instance.new("TextLabel")
 leanLabel.Name = "BikeLeanLabel"
-leanLabel.Size = UDim2.fromOffset(132, 18)
-leanLabel.Position = UDim2.fromOffset(92, 62)
+leanLabel.Size = UDim2.fromOffset(146, 18)
+leanLabel.Position = UDim2.fromOffset(92, 58)
 leanLabel.BackgroundTransparency = 1
 leanLabel.Font = Enum.Font.GothamBold
 leanLabel.TextXAlignment = Enum.TextXAlignment.Left
@@ -125,27 +139,56 @@ leanLabel.TextSize = 11
 leanLabel.Text = "Nghiêng: 0°"
 leanLabel.Parent = dash
 
-local puddleWarn = Instance.new("TextLabel")
-puddleWarn.Name = "HydroplaneBadge"
-puddleWarn.AnchorPoint = Vector2.new(1, 0)
-puddleWarn.Position = UDim2.new(1, -10, 0, 8)
-puddleWarn.Size = UDim2.fromOffset(94, 22)
-puddleWarn.BackgroundColor3 = Color3.fromRGB(14, 165, 233)
-puddleWarn.Font = Enum.Font.GothamBlack
-puddleWarn.TextSize = 10
-puddleWarn.TextColor3 = Color3.new(1, 1, 1)
-puddleWarn.Text = "TRƠN TRƯỢT!"
-puddleWarn.Visible = false
-puddleWarn.Parent = dash
-addCorner(puddleWarn, 6)
+local puddleWarn = stateBadge
+
+-- Nitro / Boost bar [SHIFT]
+local boostTrack = Instance.new("Frame")
+boostTrack.Name = "BoostBarTrack"
+boostTrack.Position = UDim2.fromOffset(12, 82)
+boostTrack.Size = UDim2.fromOffset(228, 14)
+boostTrack.BackgroundColor3 = Color3.fromRGB(38, 44, 58)
+boostTrack.Parent = dash
+addCorner(boostTrack, 7)
+
+local boostFill = Instance.new("Frame")
+boostFill.Name = "BoostBarFill"
+boostFill.Size = UDim2.fromScale(1, 1)
+boostFill.BackgroundColor3 = Color3.fromRGB(56, 189, 248)
+boostFill.Parent = boostTrack
+addCorner(boostFill, 7)
+
+local boostTxt = Instance.new("TextLabel")
+boostTxt.Size = UDim2.fromScale(1, 1)
+boostTxt.BackgroundTransparency = 1
+boostTxt.Font = Enum.Font.GothamBlack
+boostTxt.TextSize = 9
+boostTxt.TextColor3 = Color3.new(1, 1, 1)
+boostTxt.TextStrokeTransparency = 0.4
+boostTxt.Text = "BOOST [SHIFT]: 100%  •  PHANH/DRIFT [SPACE]"
+boostTxt.Parent = boostTrack
+
+local kickBtn = Instance.new("TextButton")
+kickBtn.Name = "KickstandButton"
+kickBtn.Size = UDim2.fromOffset(228, 22)
+kickBtn.Position = UDim2.fromOffset(12, 100)
+kickBtn.BackgroundColor3 = Color3.fromRGB(190, 92, 32)
+kickBtn.Font = Enum.Font.GothamBold
+kickBtn.TextSize = 11
+kickBtn.TextColor3 = Color3.new(1, 1, 1)
+kickBtn.Text = "CHÂN CHỐNG [K]: ĐANG HẠ"
+kickBtn.Parent = dash
+addCorner(kickBtn, 6)
+kickBtn.Activated:Connect(function()
+	remotes.DriverHorn:FireServer({ control = "Kickstand" })
+end)
 
 local hornBtn = Instance.new("TextButton")
 hornBtn.Name = "HornButton"
-hornBtn.Size = UDim2.fromOffset(104, 34)
-hornBtn.Position = UDim2.fromOffset(12, 84)
+hornBtn.Size = UDim2.fromOffset(110, 30)
+hornBtn.Position = UDim2.fromOffset(12, 126)
 hornBtn.BackgroundColor3 = Color3.fromRGB(245, 166, 35)
 hornBtn.Font = Enum.Font.GothamBold
-hornBtn.TextSize = 13
+hornBtn.TextSize = 12
 hornBtn.TextColor3 = Color3.fromRGB(32, 22, 10)
 hornBtn.Text = "CÒI [H]"
 hornBtn.Parent = dash
@@ -153,11 +196,11 @@ addCorner(hornBtn, 8)
 
 local resetBtn = Instance.new("TextButton")
 resetBtn.Name = "ResetBikeButton"
-resetBtn.Size = UDim2.fromOffset(104, 34)
-resetBtn.Position = UDim2.fromOffset(124, 84)
+resetBtn.Size = UDim2.fromOffset(110, 30)
+resetBtn.Position = UDim2.fromOffset(130, 126)
 resetBtn.BackgroundColor3 = Color3.fromRGB(78, 86, 104)
 resetBtn.Font = Enum.Font.GothamBold
-resetBtn.TextSize = 12
+resetBtn.TextSize = 11
 resetBtn.TextColor3 = Color3.new(1, 1, 1)
 resetBtn.Text = "DỰNG XE [R]"
 resetBtn.Parent = dash
@@ -335,12 +378,48 @@ RunService.RenderStepped:Connect(function()
 		return
 	end -- compact order phase header visible for everyone
 
-	local spd = (bike:GetAttribute(NetContract.BikeAttributes.CurrentSpeed) or 0) :: number
-	speedLabel.Text = string.format("%.0f", spd)
+	local spdKmh = (bike:GetAttribute("SpeedKmh") or math.floor(((bike:GetAttribute(NetContract.BikeAttributes.CurrentSpeed) or 0) :: number) * 1.45 + 0.5)) :: number
+	speedLabel.Text = string.format("%.0f", spdKmh)
 	local leanDeg = (bike:GetAttribute("BikeLean") or 0) :: number
 	local onPuddle = bike:GetAttribute("OnPuddle") == true
+	local isDrifting = bike:GetAttribute("IsDrifting") == true
+	local isBraking = bike:GetAttribute("IsBraking") == true
+	local isBoosting = bike:GetAttribute("IsBoosting") == true
+	local boostFuel = (bike:GetAttribute("BoostFuel") or 100) :: number
+	local kickDown = bike:GetAttribute("KickstandDown") == true
+
 	leanLabel.Text = string.format("Nghiêng: %+.0f°", leanDeg)
-	puddleWarn.Visible = onPuddle
+	if isDrifting then
+		puddleWarn.Visible = true
+		puddleWarn.Text = "DRIFT!"
+		puddleWarn.BackgroundColor3 = Color3.fromRGB(249, 115, 22)
+	elseif isBoosting then
+		puddleWarn.Visible = true
+		puddleWarn.Text = "BOOST!"
+		puddleWarn.BackgroundColor3 = Color3.fromRGB(56, 189, 248)
+	elseif isBraking then
+		puddleWarn.Visible = true
+		puddleWarn.Text = "PHANH!"
+		puddleWarn.BackgroundColor3 = Color3.fromRGB(239, 68, 68)
+	elseif onPuddle then
+		puddleWarn.Visible = true
+		puddleWarn.Text = "TRƠN TRƯỢT!"
+		puddleWarn.BackgroundColor3 = Color3.fromRGB(14, 165, 233)
+	else
+		puddleWarn.Visible = false
+	end
+
+	boostFill.Size = UDim2.fromScale(math.clamp(boostFuel / 100, 0, 1), 1)
+	boostFill.BackgroundColor3 = if isBoosting then Color3.fromRGB(251, 146, 60) else Color3.fromRGB(56, 189, 248)
+	boostTxt.Text = string.format("SHIFT BOOST: %d%%  •  SPACE PHANH/DRIFT", math.floor(boostFuel))
+
+	if kickDown then
+		kickBtn.Text = "CHÂN CHỐNG [K]: ĐANG HẠ"
+		kickBtn.BackgroundColor3 = Color3.fromRGB(190, 92, 32)
+	else
+		kickBtn.Text = "CHÂN CHỐNG [K]: ĐÃ GẠT LÊN"
+		kickBtn.BackgroundColor3 = Color3.fromRGB(38, 126, 78)
+	end
 
 	local phase = (gameState:GetAttribute(NetContract.GameStateAttributes.OrderPhase) or "Idle") :: string
 	local elapsed = (gameState:GetAttribute(NetContract.GameStateAttributes.ElapsedTime) or 0) :: number
