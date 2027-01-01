@@ -132,16 +132,16 @@
 		<Item class="Camera" referent="RBX_CAMERA">
 			<Properties>
 				<CoordinateFrame name="CFrame">
-					<X>-19.3016472</X>
-					<Y>73.2032089</Y>
-					<Z>59.270359</Z>
+					<X>-4.13547373</X>
+					<Y>43.4316216</Y>
+					<Z>49.2165527</Z>
 					<R00>0.973884225</R00>
-					<R01>0.185035214</R01>
-					<R02>-0.131573617</R02>
-					<R10>-0</R10>
-					<R11>0.579503477</R11>
+					<R01>0.18503505</R01>
+					<R02>-0.131573498</R02>
+					<R10>7.4505806e-09</R10>
+					<R11>0.579503417</R11>
 					<R12>0.814969838</R12>
-					<R20>0.227045476</R20>
+					<R20>0.227045268</R20>
 					<R21>-0.793686271</R21>
 					<R22>0.564369202</R22>
 				</CoordinateFrame>
@@ -150,9 +150,9 @@
 				<float name="FieldOfView">70</float>
 				<token name="FieldOfViewMode">0</token>
 				<CoordinateFrame name="Focus">
-					<X>-19.0385017</X>
-					<Y>71.5732803</Y>
-					<Z>58.1416283</Z>
+					<X>-3.87232852</X>
+					<Y>41.801693</Y>
+					<Z>48.087822</Z>
 					<R00>1</R00>
 					<R01>0</R01>
 					<R02>0</R02>
@@ -30778,6 +30778,7 @@ local UserInputService = game:GetService("UserInputService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("GameConfig"))
 local NetContract = require(Shared:WaitForChild("NetContract"))
+local DishCatalog = require(Shared:WaitForChild("DishCatalog"))
 
 local _, remotes = NetContract.EnsureRemotes()
 local gameState = NetContract.EnsureGameState()
@@ -30786,7 +30787,7 @@ local localPlayer = Players.LocalPlayer
 
 if localPlayer:GetAttribute("TraySliderAxis") == nil then localPlayer:SetAttribute("TraySliderAxis", 0) end
 if localPlayer:GetAttribute("TraySliderAxisZ") == nil then localPlayer:SetAttribute("TraySliderAxisZ", 0) end
-if localPlayer:GetAttribute("SoloViewMode") == nil then localPlayer:SetAttribute("SoloViewMode", "Combined") end
+if localPlayer:GetAttribute("SoloViewMode") == nil then localPlayer:SetAttribute("SoloViewMode", "PassengerFP") end
 
 local function isSoloMode(): boolean return gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true end
 local function isDriver(): boolean
@@ -30803,7 +30804,7 @@ local function cycleSoloView()
 	if not isSoloMode() then return end
 	local now = os.clock(); if now - lastCycleTime < 0.15 then return end; lastCycleTime = now
 	local cur = localPlayer:GetAttribute("SoloViewMode")
-	localPlayer:SetAttribute("SoloViewMode", if cur == "Combined" then "Driver" elseif cur == "Driver" then "Passenger" else "Combined")
+	localPlayer:SetAttribute("SoloViewMode", if cur == "PassengerFP" or cur == "Passenger" then "DriverFP" elseif cur == "DriverFP" or cur == "Driver" then "Combined" else "PassengerFP")
 end
 local function togglePhone()
 	if not isPassenger() then return end
@@ -30863,6 +30864,7 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gp: boolean)
 	elseif kc == GameConfig.KEYBINDS.Horn then fireHorn(true)
 	elseif kc == GameConfig.KEYBINDS.TogglePhone then togglePhone()
 	elseif kc == GameConfig.KEYBINDS.ResetBike then fireReset()
+	elseif kc == Enum.KeyCode.N then remotes.OrderAction:FireServer({ action = "SelectDish", dishId = DishCatalog.nextId((bike:GetAttribute("CurrentDishId") or "PHO") :: string) })
 	elseif kc == GameConfig.KEYBINDS.Interact then fireNearestOrderAction()
 	elseif kc == GameConfig.CALLOUTS.LEFT.keybind then fireCallout("LEFT")
 	elseif kc == GameConfig.CALLOUTS.RIGHT.keybind then fireCallout("RIGHT")
@@ -30958,8 +30960,8 @@ end
 local statusBar = Instance.new("Frame")
 statusBar.Name = "OrderStatusBar"
 statusBar.AnchorPoint = Vector2.new(0.5, 0)
-statusBar.Position = UDim2.new(0.5, 0, 0, 10)
-statusBar.Size = UDim2.fromOffset(290, 44)
+statusBar.Position = UDim2.new(0.41, 0, 0, 12)
+statusBar.Size = UDim2.fromOffset(232, 42)
 statusBar.BackgroundColor3 = Color3.fromRGB(30, 32, 38)
 statusBar.BackgroundTransparency = 0.12
 statusBar.Parent = gui
@@ -31176,7 +31178,7 @@ end)
 local function shouldShowDriverHud(): boolean
 	local soloActive = gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true
 	if soloActive then
-		return localPlayer:GetAttribute("SoloViewMode") ~= "Passenger"
+		local m = localPlayer:GetAttribute("SoloViewMode"); return m ~= "Passenger" and m ~= "PassengerFP"
 	end
 	local driverUid = bike:GetAttribute(NetContract.BikeAttributes.DriverUserId) or 0
 	local passengerUid = bike:GetAttribute(NetContract.BikeAttributes.PassengerUserId) or 0
@@ -31260,6 +31262,7 @@ local UserInputService = game:GetService("UserInputService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("GameConfig"))
 local NetContract = require(Shared:WaitForChild("NetContract"))
+local DishCatalog = require(Shared:WaitForChild("DishCatalog"))
 local AudioClient = require(script.Parent:WaitForChild("AudioClient"))
 
 local _, remotes = NetContract.EnsureRemotes()
@@ -31652,7 +31655,7 @@ addCorner(restartBtn, 10)
 
 restartBtn.Activated:Connect(function()
 	modal.Visible = false
-	remotes.OrderAction:FireServer({ action = NetContract.OrderActionType.RestartRun })
+	remotes.OrderAction:FireServer({ action = NetContract.OrderActionType.RestartRun, advanceDish = true })
 end)
 
 remotes.DeliveryResult.OnClientEvent:Connect(function(payload: any)
@@ -31660,8 +31663,8 @@ remotes.DeliveryResult.OnClientEvent:Connect(function(payload: any)
 	local stars = math.clamp(math.floor((payload.stars or 1) + 0.5), 1, 5)
 	starsLabel.Text = string.rep("★", stars) .. string.rep("☆", 5 - stars)
 	breakdownLabel.Text = string.format(
-		"Điểm tổng: %.1f / 100\nĐộ nguyên vẹn Phở: %.1f%%\nThời gian giao: %.1fs\nNhiệt độ khi giao: %.1f°C",
-		payload.totalScore or 0, payload.integrity or 0, payload.elapsedSeconds or 0, payload.temperature or 40
+		"Món: %s\nĐiểm: %.1f/100 • Nguyên vẹn: %.1f%%\nThời gian: %.1fs • Nhiệt: %.1f°C\nThưởng: +%dđ",
+		payload.dishName or "Tô Phở Nóng", payload.totalScore or 0, payload.integrity or 0, payload.elapsedSeconds or 0, payload.temperature or 40, payload.payout or 0
 	)
 	modal.Visible = true
 	AudioClient.Play("DeliveryComplete")
@@ -31681,7 +31684,7 @@ end)
 local function shouldShowPassengerHud(): boolean
 	local soloActive = gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true
 	if soloActive then
-		return localPlayer:GetAttribute("SoloViewMode") ~= "Driver"
+		local m = localPlayer:GetAttribute("SoloViewMode"); return m ~= "Driver" and m ~= "DriverFP"
 	end
 	local driverUid = bike:GetAttribute(NetContract.BikeAttributes.DriverUserId) or 0
 	local passengerUid = bike:GetAttribute(NetContract.BikeAttributes.PassengerUserId) or 0
@@ -31712,12 +31715,21 @@ RunService.RenderStepped:Connect(function()
 	gForceDot.Position = UDim2.fromScale(0.5 + math.clamp(inX, -1, 1) * 0.36, 0.5 + math.clamp(inZ, -1, 1) * 0.36)
 	-- end
 
-	integrityLabel.Text = string.format("Tô Phở: %.0f%%", integrity)
+	local _spec = DishCatalog.get((bike:GetAttribute("CurrentDishId") or "PHO") :: string)
+	if _spec.isDiscreteUnits then
+		local _u = if _spec.id == "BOBA" then "ly" elseif _spec.id == "PIZZA" then "hộp" else "tầng"
+		integrityLabel.Text = string.format("%s: %d/%d %s", _spec.shortName, math.ceil(math.clamp(integrity / 100, 0, 1) * _spec.unitCount), _spec.unitCount, _u)
+	else
+		integrityLabel.Text = string.format("%s: %.0f%%", _spec.shortName, integrity)
+	end
+	trayHeader.Text = string.format("GIỮ %s (%s) [Q/E/↑↓]", string.upper(_spec.shortName), string.rep("★", _spec.difficultyStars))
+	spillRing.Size = UDim2.fromOffset(math.floor(92 * _spec.spillThreshold), math.floor(92 * _spec.spillThreshold))
 	tempLabel.Text = string.format("Nhiệt độ: %.0f°C", temp)
 	reasonBadge.Text = REASON_LABELS[reason] or reason
 	reasonBadge.BackgroundColor3 = if reason == "None" then Color3.fromRGB(64, 70, 84) else Color3.fromRGB(210, 74, 52)
 
-	phoneFrame.Visible = show and phoneOpen
+	local _vm = (localPlayer:GetAttribute("SoloViewMode") or "PassengerFP") :: string
+	phoneFrame.Visible = show and phoneOpen and not (_vm == "PassengerFP" or _vm == "Passenger")
 	phoneToggleBtn.Text = if phoneOpen then "[M] Đóng ĐT / Bản đồ" else "[M] Điện thoại / Bản đồ"
 	phoneToggleBtn.BackgroundColor3 = if phoneOpen then Color3.fromRGB(205, 58, 58) else Color3.fromRGB(38, 98, 200)
 
@@ -31755,66 +31767,81 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("GameConfig"))
 local NetContract = require(Shared:WaitForChild("NetContract"))
+local DishCatalog = require(Shared:WaitForChild("DishCatalog"))
 
+local _, remotes = NetContract.EnsureRemotes()
 local gameState = NetContract.EnsureGameState()
 local bike = workspace:WaitForChild(GameConfig.ZONES.BikeModel) :: Model
 local localPlayer = Players.LocalPlayer
 local playerGui = localPlayer:WaitForChild("PlayerGui")
 
-if localPlayer:GetAttribute("SoloViewMode") == nil then
-	localPlayer:SetAttribute("SoloViewMode", "Combined")
-end
+if localPlayer:GetAttribute("SoloViewMode") == nil then localPlayer:SetAttribute("SoloViewMode", "PassengerFP") end
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "SoloModeHUD"
-gui.ResetOnSpawn = false
-gui.IgnoreGuiInset = false
-gui.DisplayOrder = 15
-gui.Parent = playerGui
+gui.Name = "SoloModeHUD"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = false; gui.DisplayOrder = 15; gui.Parent = playerGui
+local function addCorner(i: GuiObject, r: number) local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, r); c.Parent = i end
+local function addStroke(i: GuiObject, col: Color3, t: number) local s = Instance.new("UIStroke"); s.Color = col; s.Thickness = t; s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; s.Parent = i end
 
-local panel = Instance.new("Frame")
-panel.Name = "SoloModePanel"
-panel.Position = UDim2.fromOffset(14, 12)
-panel.Size = UDim2.fromOffset(230, 62)
-panel.BackgroundColor3 = Color3.fromRGB(24, 28, 38)
-panel.BackgroundTransparency = 0.12
-panel.Parent = gui
-local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 11); c.Parent = panel
-local s = Instance.new("UIStroke"); s.Color = Color3.fromRGB(168, 85, 247); s.Thickness = 2; s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; s.Parent = panel
+local panel = Instance.new("Frame"); panel.Name = "SoloModePanel"
+panel.Position = UDim2.fromOffset(14, 12); panel.Size = UDim2.fromOffset(252, 62)
+panel.BackgroundColor3 = Color3.fromRGB(24, 28, 38); panel.BackgroundTransparency = 0.12; panel.Parent = gui
+addCorner(panel, 11); addStroke(panel, Color3.fromRGB(168, 85, 247), 2)
 
-local viewBtn = Instance.new("TextButton")
-viewBtn.Name = "SoloViewSwitchButton"
-viewBtn.Position = UDim2.fromOffset(8, 7)
-viewBtn.Size = UDim2.fromOffset(214, 24)
-viewBtn.BackgroundColor3 = Color3.fromRGB(126, 34, 206)
-viewBtn.Font = Enum.Font.GothamBold; viewBtn.TextSize = 12; viewBtn.TextColor3 = Color3.new(1, 1, 1)
-viewBtn.Text = "[Tab] Solo Kết Hợp"
-viewBtn.Parent = panel
-local vc = Instance.new("UICorner"); vc.CornerRadius = UDim.new(0, 7); vc.Parent = viewBtn
+local viewBtn = Instance.new("TextButton"); viewBtn.Name = "SoloViewSwitchButton"
+viewBtn.Position = UDim2.fromOffset(8, 7); viewBtn.Size = UDim2.fromOffset(236, 25)
+viewBtn.BackgroundColor3 = Color3.fromRGB(126, 34, 206); viewBtn.Font = Enum.Font.GothamBold; viewBtn.TextSize = 11
+viewBtn.TextColor3 = Color3.new(1, 1, 1); viewBtn.Text = "[Tab] Phụ Xe Góc 1 (Món + ĐT)"; viewBtn.Parent = panel; addCorner(viewBtn, 7)
 
-local hintLabel = Instance.new("TextLabel")
-hintLabel.Position = UDim2.fromOffset(8, 34); hintLabel.Size = UDim2.fromOffset(214, 22)
-hintLabel.BackgroundTransparency = 1; hintLabel.Font = Enum.Font.GothamMedium
-hintLabel.TextSize = 11; hintLabel.TextColor3 = Color3.fromRGB(216, 204, 242)
-hintLabel.Text = "WASD lái • Q/E cân • M ĐT • 1-4 hô"
-hintLabel.Parent = panel
+local hintLabel = Instance.new("TextLabel"); hintLabel.Position = UDim2.fromOffset(8, 35); hintLabel.Size = UDim2.fromOffset(236, 20)
+hintLabel.BackgroundTransparency = 1; hintLabel.Font = Enum.Font.GothamMedium; hintLabel.TextSize = 10
+hintLabel.TextColor3 = Color3.fromRGB(216, 204, 242); hintLabel.Text = "Q/E/↑↓ cân • M ĐT • N đổi món • 1-4 hô"; hintLabel.Parent = panel
 
 local MODE_TEXT = {
-	Combined = "[Tab] Solo Kết Hợp",
-	Driver = "[Tab] Góc Tài Xế (Mù Map)",
-	Passenger = "[Tab] Góc Phụ Xe",
+	PassengerFP = "[Tab] Phụ Xe Góc 1 (Món + ĐT)", Passenger = "[Tab] Phụ Xe Góc 1 (Món + ĐT)",
+	DriverFP = "[Tab] Tài Xế Góc 1 (Mù Map)", Driver = "[Tab] Tài Xế Góc 1 (Mù Map)",
+	Combined = "[Tab] Solo Kết Hợp (Góc 3)",
 }
-
 viewBtn.Activated:Connect(function()
 	local cur = localPlayer:GetAttribute("SoloViewMode")
-	local nextMode = if cur == "Combined" then "Driver" elseif cur == "Driver" then "Passenger" else "Combined"
-	localPlayer:SetAttribute("SoloViewMode", nextMode)
+	localPlayer:SetAttribute("SoloViewMode", if cur == "PassengerFP" or cur == "Passenger" then "DriverFP" elseif cur == "DriverFP" or cur == "Driver" then "Combined" else "PassengerFP")
 end)
 
+local dishBar = Instance.new("Frame"); dishBar.Name = "DishSelectorBar"
+dishBar.AnchorPoint = Vector2.new(1, 0); dishBar.Position = UDim2.new(1, -14, 0, 12); dishBar.Size = UDim2.fromOffset(366, 62)
+dishBar.BackgroundColor3 = Color3.fromRGB(24, 26, 36); dishBar.BackgroundTransparency = 0.1; dishBar.Parent = gui
+addCorner(dishBar, 11); addStroke(dishBar, Color3.fromRGB(250, 204, 21), 2)
+
+local dishHeader = Instance.new("TextLabel"); dishHeader.Name = "ActiveDishHeader"
+dishHeader.Position = UDim2.fromOffset(10, 4); dishHeader.Size = UDim2.new(1, -20, 0, 18); dishHeader.BackgroundTransparency = 1
+dishHeader.Font = Enum.Font.GothamBold; dishHeader.TextSize = 11; dishHeader.TextXAlignment = Enum.TextXAlignment.Left
+dishHeader.TextColor3 = Color3.fromRGB(255, 232, 142); dishHeader.Text = "CHỌN MÓN [N]: Tô Phở Nóng"; dishHeader.Parent = dishBar
+
+local dishBtns: { [string]: TextButton } = {}
+for i, did in ipairs(DishCatalog.ORDER) do
+	local spec = DishCatalog.get(did)
+	local b = Instance.new("TextButton"); b.Name = "DishBtn_" .. did
+	b.Position = UDim2.fromOffset(8 + (i - 1) * 71, 25); b.Size = UDim2.fromOffset(67, 30)
+	b.BackgroundColor3 = Color3.fromRGB(48, 52, 66); b.Font = Enum.Font.GothamBold; b.TextSize = 10
+	b.TextColor3 = Color3.new(1, 1, 1); b.TextWrapped = true
+	b.Text = string.format("%s\n%s", spec.shortName, string.rep("★", spec.difficultyStars))
+	b.Parent = dishBar; addCorner(b, 7); dishBtns[did] = b
+	b.Activated:Connect(function() remotes.OrderAction:FireServer({ action = "SelectDish", dishId = did }) end)
+end
+
 RunService.RenderStepped:Connect(function()
-	panel.Visible = gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true
-	local mode = (localPlayer:GetAttribute("SoloViewMode") or "Combined") :: string
-	viewBtn.Text = MODE_TEXT[mode] or MODE_TEXT.Combined
+	local solo = gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true
+	panel.Visible = solo
+	local mode = (localPlayer:GetAttribute("SoloViewMode") or "PassengerFP") :: string
+	viewBtn.Text = MODE_TEXT[mode] or MODE_TEXT.PassengerFP
+	local phase = gameState:GetAttribute(NetContract.GameStateAttributes.OrderPhase)
+	dishBar.Visible = solo or phase ~= NetContract.OrderPhase.InTransit
+	local curDish = (bike:GetAttribute("CurrentDishId") or gameState:GetAttribute("CurrentDishId") or "PHO") :: string
+	local spec = DishCatalog.get(curDish)
+	dishHeader.Text = string.format("MÓN [N]: %s (%s • x%.1f • %s)", spec.name, string.rep("★", spec.difficultyStars), spec.rewardMultiplier, spec.difficultyLabel)
+	for did, b in pairs(dishBtns) do
+		if did == curDish then b.BackgroundColor3 = DishCatalog.get(did).badgeColor; b.TextColor3 = Color3.fromRGB(16, 20, 28)
+		else b.BackgroundColor3 = Color3.fromRGB(48, 52, 66); b.TextColor3 = Color3.fromRGB(224, 232, 244) end
+	end
 end)
 ]]></ProtectedString>
 					<bool name="Disabled">false</bool>
@@ -31830,6 +31857,388 @@ end)
 					<int64 name="SourceAssetId">-1</int64>
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">2c6b0ef7aab2fce60b496d4700001385</UniqueId>
+				</Properties>
+			</Item>
+			<Item class="LocalScript" referent="RBXCF17171374184AA2BBACA65887DD52E2">
+				<Properties>
+					<ProtectedString name="Source"><![CDATA[--!strict
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local GameConfig = require(Shared:WaitForChild("GameConfig"))
+local NetContract = require(Shared:WaitForChild("NetContract"))
+local DishCatalog = require(Shared:WaitForChild("DishCatalog"))
+
+local gameState = NetContract.EnsureGameState()
+local bike = workspace:WaitForChild(GameConfig.ZONES.BikeModel) :: Model
+local chassis = bike:WaitForChild("Chassis") :: BasePart
+local testCourse = workspace:WaitForChild(GameConfig.ZONES.CourseFolder)
+local roadSegments = testCourse:WaitForChild(GameConfig.ZONES.RoadSegmentsFolder)
+local speedBumps = testCourse:WaitForChild(GameConfig.ZONES.SpeedBumpsFolder)
+local pickupZone = testCourse:WaitForChild(GameConfig.ZONES.PickupPart) :: BasePart
+local dropoffZone = testCourse:WaitForChild(GameConfig.ZONES.DropoffPart) :: BasePart
+
+local localPlayer = Players.LocalPlayer
+local camera = workspace.CurrentCamera
+
+local function getOrCreateVM(name: string): Model
+	local ex = camera:FindFirstChild(name); if ex then ex:Destroy() end
+	local m = Instance.new("Model"); m.Name = name; return m
+end
+local function mkPart(parent: Instance, name: string, size: Vector3, color: Color3, mat: Enum.Material, shape: Enum.PartType?): Part
+	local p = Instance.new("Part")
+	p.Name = name; p.Size = size; p.Color = color; p.Material = mat
+	if shape then p.Shape = shape end
+	p.Anchored = true; p.CanCollide = false; p.CanQuery = false; p.CanTouch = false; p.CastShadow = false
+	p.TopSurface = Enum.SurfaceType.Smooth; p.BottomSurface = Enum.SurfaceType.Smooth
+	p.Parent = parent; return p
+end
+
+local passVM = getOrCreateVM("PassengerFPVM")
+local skinColor, whiteShirt, grabGreen = Color3.fromRGB(252, 214, 72), Color3.fromRGB(244, 246, 250), Color3.fromRGB(30, 168, 76)
+
+local rArm = mkPart(passVM, "RightArm", Vector3.new(0.42, 0.42, 1.35), whiteShirt, Enum.Material.SmoothPlastic)
+local rHand = mkPart(passVM, "RightHand", Vector3.new(0.44, 0.40, 0.44), skinColor, Enum.Material.SmoothPlastic)
+local trayBase = mkPart(passVM, "TrayBase", Vector3.new(1.55, 0.08, 1.25), Color3.fromRGB(168, 178, 188), Enum.Material.Metal)
+local trayRimF = mkPart(passVM, "TrayRimF", Vector3.new(1.62, 0.14, 0.08), Color3.fromRGB(215, 222, 230), Enum.Material.Metal)
+local trayRimB = mkPart(passVM, "TrayRimB", Vector3.new(1.62, 0.14, 0.08), Color3.fromRGB(215, 222, 230), Enum.Material.Metal)
+local trayRimL = mkPart(passVM, "TrayRimL", Vector3.new(0.08, 0.14, 1.28), Color3.fromRGB(215, 222, 230), Enum.Material.Metal)
+local trayRimR = mkPart(passVM, "TrayRimR", Vector3.new(0.08, 0.14, 1.28), Color3.fromRGB(215, 222, 230), Enum.Material.Metal)
+
+local dishModels: { [string]: Folder } = {}
+local function makeDishFolder(id: string): Folder
+	local f = Instance.new("Folder"); f.Name = "Dish_" .. id; f.Parent = passVM; dishModels[id] = f; return f
+end
+
+-- PHO
+local fPho = makeDishFolder("PHO")
+local phoBowl = mkPart(fPho, "Bowl", Vector3.new(0.48, 1.06, 1.06), Color3.fromRGB(248, 246, 238), Enum.Material.SmoothPlastic, Enum.PartType.Cylinder)
+local phoRim = mkPart(fPho, "Rim", Vector3.new(0.10, 1.12, 1.12), Color3.fromRGB(48, 92, 165), Enum.Material.SmoothPlastic, Enum.PartType.Cylinder)
+local phoBroth = mkPart(fPho, "Broth", Vector3.new(0.06, 0.96, 0.96), Color3.fromRGB(232, 168, 52), Enum.Material.SmoothPlastic, Enum.PartType.Cylinder)
+local phoNoodles = mkPart(fPho, "Noodles", Vector3.new(0.54, 0.08, 0.36), Color3.fromRGB(252, 244, 212), Enum.Material.SmoothPlastic)
+local phoHerbs = mkPart(fPho, "Herbs", Vector3.new(0.08, 0.42, 0.42), Color3.fromRGB(64, 184, 72), Enum.Material.SmoothPlastic, Enum.PartType.Cylinder)
+local phoBeef = mkPart(fPho, "Beef", Vector3.new(0.36, 0.08, 0.28), Color3.fromRGB(138, 68, 44), Enum.Material.SmoothPlastic)
+local phoStick1 = mkPart(fPho, "Stick1", Vector3.new(0.04, 0.04, 1.32), Color3.fromRGB(178, 124, 68), Enum.Material.Wood)
+local phoStick2 = mkPart(fPho, "Stick2", Vector3.new(0.04, 0.04, 1.32), Color3.fromRGB(178, 124, 68), Enum.Material.Wood)
+local phoSteam = Instance.new("ParticleEmitter")
+phoSteam.Color = ColorSequence.new(Color3.fromRGB(255, 252, 240))
+phoSteam.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.55), NumberSequenceKeypoint.new(1, 1.0) })
+phoSteam.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.22), NumberSequenceKeypoint.new(1, 0.85) })
+phoSteam.Lifetime = NumberRange.new(0.6, 1.1); phoSteam.Rate = 10; phoSteam.Speed = NumberRange.new(0.8, 1.6)
+phoSteam.EmissionDirection = Enum.NormalId.Right; phoSteam.SpreadAngle = Vector2.new(18, 18); phoSteam.Parent = phoBroth
+
+-- BOBA (8 cups)
+local fBoba = makeDishFolder("BOBA")
+local bobaCups = {}
+local strawCols = { Color3.fromRGB(239, 68, 68), Color3.fromRGB(56, 189, 248), Color3.fromRGB(34, 197, 94), Color3.fromRGB(250, 204, 21) }
+local teaCols = { Color3.fromRGB(205, 152, 102), Color3.fromRGB(244, 168, 192), Color3.fromRGB(168, 208, 140), Color3.fromRGB(218, 178, 118) }
+for i = 1, 8 do
+	local col, row = (i - 1) % 4, math.floor((i - 1) / 4)
+	table.insert(bobaCups, {
+		cup = mkPart(fBoba, "Cup"..i, Vector3.new(0.42, 0.25, 0.25), teaCols[((i-1)%4)+1], Enum.Material.SmoothPlastic, Enum.PartType.Cylinder),
+		pearls = mkPart(fBoba, "Pearls"..i, Vector3.new(0.10, 0.22, 0.22), Color3.fromRGB(38, 26, 22), Enum.Material.SmoothPlastic, Enum.PartType.Cylinder),
+		lid = mkPart(fBoba, "Lid"..i, Vector3.new(0.05, 0.27, 0.27), Color3.fromRGB(248, 248, 250), Enum.Material.SmoothPlastic, Enum.PartType.Cylinder),
+		straw = mkPart(fBoba, "Straw"..i, Vector3.new(0.24, 0.04, 0.04), strawCols[((i-1)%4)+1], Enum.Material.SmoothPlastic, Enum.PartType.Cylinder),
+		baseOff = Vector3.new(-0.52 + col * 0.345, 0.25, -0.26 + row * 0.52),
+	})
+end
+
+-- PIZZA (6 boxes)
+local fPizza = makeDishFolder("PIZZA")
+local pizzaBoxes = {}
+for i = 1, 6 do
+	local shade = if i % 2 == 0 then Color3.fromRGB(224, 182, 128) else Color3.fromRGB(212, 168, 114)
+	table.insert(pizzaBoxes, {
+		box = mkPart(fPizza, "Box"..i, Vector3.new(1.18, 0.14, 1.18), shade, Enum.Material.Cardboard),
+		stripe = mkPart(fPizza, "Stripe"..i, Vector3.new(1.20, 0.04, 0.36), Color3.fromRGB(210, 48, 42), Enum.Material.SmoothPlastic),
+	})
+end
+
+-- CAKE (4 tiers + flickering candle!)
+local fCake = makeDishFolder("CAKE")
+local cakeTiers = {}
+local tierDefs = {
+	{ d = 1.08, h = 0.28, c = Color3.fromRGB(252, 232, 206), fc = Color3.fromRGB(255, 248, 242) },
+	{ d = 0.84, h = 0.26, c = Color3.fromRGB(252, 178, 204), fc = Color3.fromRGB(255, 242, 248) },
+	{ d = 0.62, h = 0.24, c = Color3.fromRGB(252, 232, 206), fc = Color3.fromRGB(248, 152, 188) },
+	{ d = 0.42, h = 0.22, c = Color3.fromRGB(252, 168, 198), fc = Color3.fromRGB(255, 250, 242) },
+}
+for i, td in ipairs(tierDefs) do
+	table.insert(cakeTiers, {
+		body = mkPart(fCake, "Tier"..i, Vector3.new(td.h, td.d, td.d), td.c, Enum.Material.SmoothPlastic, Enum.PartType.Cylinder),
+		frost = mkPart(fCake, "Frost"..i, Vector3.new(0.05, td.d+0.05, td.d+0.05), td.fc, Enum.Material.SmoothPlastic, Enum.PartType.Cylinder),
+		h = td.h,
+	})
+end
+local candle = mkPart(fCake, "Candle", Vector3.new(0.20, 0.06, 0.06), Color3.fromRGB(56, 189, 248), Enum.Material.SmoothPlastic, Enum.PartType.Cylinder)
+local flame = mkPart(fCake, "Flame", Vector3.new(0.09, 0.09, 0.09), Color3.fromRGB(255, 208, 52), Enum.Material.Neon, Enum.PartType.Ball)
+
+-- HOTPOT (spicy bubbling pot + glowing flame!)
+local fHotpot = makeDishFolder("HOTPOT")
+local hpBurner = mkPart(fHotpot, "Burner", Vector3.new(0.18, 0.96, 0.96), Color3.fromRGB(48, 52, 60), Enum.Material.Metal, Enum.PartType.Cylinder)
+local hpFlame = mkPart(fHotpot, "Flame", Vector3.new(0.12, 0.62, 0.62), Color3.fromRGB(255, 118, 28), Enum.Material.Neon, Enum.PartType.Cylinder)
+local hpPot = mkPart(fHotpot, "Pot", Vector3.new(0.46, 1.12, 1.12), Color3.fromRGB(168, 174, 182), Enum.Material.Metal, Enum.PartType.Cylinder)
+local hpRim = mkPart(fHotpot, "Rim", Vector3.new(0.07, 1.20, 1.20), Color3.fromRGB(190, 38, 32), Enum.Material.Metal, Enum.PartType.Cylinder)
+local hpBroth = mkPart(fHotpot, "Broth", Vector3.new(0.06, 1.00, 1.00), Color3.fromRGB(220, 56, 32), Enum.Material.SmoothPlastic, Enum.PartType.Cylinder)
+local hpChili1 = mkPart(fHotpot, "Chili1", Vector3.new(0.07, 0.24, 0.24), Color3.fromRGB(250, 204, 21), Enum.Material.SmoothPlastic, Enum.PartType.Cylinder)
+local hpChili2 = mkPart(fHotpot, "Chili2", Vector3.new(0.07, 0.28, 0.28), Color3.fromRGB(238, 232, 222), Enum.Material.SmoothPlastic, Enum.PartType.Cylinder)
+local hpSteam = Instance.new("ParticleEmitter")
+hpSteam.Color = ColorSequence.new(Color3.fromRGB(255, 228, 212))
+hpSteam.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(1, 1.0) })
+hpSteam.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.28), NumberSequenceKeypoint.new(1, 1.1) })
+hpSteam.Lifetime = NumberRange.new(0.65, 1.2); hpSteam.Rate = 18; hpSteam.Speed = NumberRange.new(1.2, 2.2)
+hpSteam.EmissionDirection = Enum.NormalId.Right; hpSteam.SpreadAngle = Vector2.new(24, 24); hpSteam.Parent = hpBroth
+
+-- Left Arm + 3D Smartphone with LIVE SurfaceGui GPS Map!
+local lArm = mkPart(passVM, "LeftArm", Vector3.new(0.40, 0.40, 1.25), whiteShirt, Enum.Material.SmoothPlastic)
+local lHand = mkPart(passVM, "LeftHand", Vector3.new(0.42, 0.38, 0.42), skinColor, Enum.Material.SmoothPlastic)
+local phoneBody = mkPart(passVM, "PhoneBody", Vector3.new(0.68, 1.20, 0.08), Color3.fromRGB(22, 26, 36), Enum.Material.SmoothPlastic)
+local phoneScreen = mkPart(passVM, "PhoneScreen", Vector3.new(0.60, 1.08, 0.02), Color3.fromRGB(32, 42, 56), Enum.Material.Neon)
+
+local sgui = Instance.new("SurfaceGui")
+sgui.Name = "Phone3DMapGui"; sgui.Face = Enum.NormalId.Back; sgui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+sgui.PixelsPerStud = 360; sgui.LightInfluence = 0; sgui.Adornee = phoneScreen; sgui.Parent = phoneScreen
+
+local pBg = Instance.new("Frame"); pBg.Size = UDim2.fromScale(1, 1); pBg.BackgroundColor3 = Color3.fromRGB(16, 22, 32); pBg.BorderSizePixel = 0; pBg.Parent = sgui
+local pTitle = Instance.new("TextLabel"); pTitle.Size = UDim2.new(1, 0, 0.11, 0); pTitle.BackgroundColor3 = Color3.fromRGB(28, 38, 56); pTitle.BorderSizePixel = 0
+pTitle.Font = Enum.Font.GothamBlack; pTitle.TextScaled = true; pTitle.TextColor3 = Color3.fromRGB(255, 232, 148); pTitle.Text = "BẢN ĐỒ GIAO HÀNG"; pTitle.Parent = pBg
+local pWarn = Instance.new("TextLabel"); pWarn.Size = UDim2.new(1, -8, 0.09, 0); pWarn.Position = UDim2.new(0, 4, 0.12, 0); pWarn.BackgroundColor3 = Color3.fromRGB(205, 42, 42)
+pWarn.Font = Enum.Font.GothamBlack; pWarn.TextScaled = true; pWarn.TextColor3 = Color3.new(1, 1, 1); pWarn.Text = "! TAY YẾU — DỄ ĐỔ !"; pWarn.Parent = pBg
+Instance.new("UICorner", pWarn).CornerRadius = UDim.new(0, 6)
+local pCanvas = Instance.new("Frame"); pCanvas.Size = UDim2.new(1, -12, 0.70, 0); pCanvas.Position = UDim2.new(0, 6, 0.22, 0); pCanvas.BackgroundColor3 = Color3.fromRGB(40, 48, 58); pCanvas.ClipsDescendants = true; pCanvas.Parent = pBg
+Instance.new("UICorner", pCanvas).CornerRadius = UDim.new(0, 8)
+
+local boundsMin = (testCourse:GetAttribute("CourseBoundsMin") or GameConfig.COURSE_BOUNDS_MIN) :: Vector3
+local boundsMax = (testCourse:GetAttribute("CourseBoundsMax") or GameConfig.COURSE_BOUNDS_MAX) :: Vector3
+local spanX, spanZ = math.max(1, boundsMax.X - boundsMin.X), math.max(1, boundsMax.Z - boundsMin.Z)
+local function worldToMap(pos: Vector3): (number, number)
+	return math.clamp((pos.X - boundsMin.X) / spanX, 0, 1), math.clamp((pos.Z - boundsMin.Z) / spanZ, 0, 1)
+end
+for _, seg in ipairs(roadSegments:GetChildren()) do
+	if seg:IsA("BasePart") then
+		local u, v = worldToMap(seg.Position)
+		local r = Instance.new("Frame"); r.AnchorPoint = Vector2.new(0.5, 0.5); r.Position = UDim2.fromScale(u, v)
+		r.Size = UDim2.fromScale(math.max(0.035, seg.Size.X / spanX), math.max(0.035, seg.Size.Z / spanZ))
+		r.BackgroundColor3 = Color3.fromRGB(112, 124, 138); r.BorderSizePixel = 0; r.Parent = pCanvas
+	end
+end
+for _, bump in ipairs(speedBumps:GetChildren()) do
+	local bp = if bump:IsA("Model") then bump:GetBoundingBox().Position elseif bump:IsA("BasePart") then bump.Position else nil
+	if bp then
+		local u, v = worldToMap(bp)
+		local d = Instance.new("Frame"); d.AnchorPoint = Vector2.new(0.5, 0.5); d.Position = UDim2.fromScale(u, v)
+		d.Size = UDim2.fromOffset(10, 4); d.BackgroundColor3 = Color3.fromRGB(250, 204, 21); d.BorderSizePixel = 0; d.Parent = pCanvas
+	end
+end
+local function mk3DMarker(pos: Vector3, col: Color3, lbl: string)
+	local u, v = worldToMap(pos)
+	local m = Instance.new("Frame"); m.AnchorPoint = Vector2.new(0.5, 0.5); m.Position = UDim2.fromScale(u, v)
+	m.Size = UDim2.fromOffset(14, 14); m.BackgroundColor3 = col; m.ZIndex = 3; m.Parent = pCanvas; Instance.new("UICorner", m).CornerRadius = UDim.new(1, 0)
+	local t = Instance.new("TextLabel"); t.AnchorPoint = Vector2.new(0.5, 1); t.Position = UDim2.fromScale(0.5, -0.05); t.Size = UDim2.fromOffset(62, 14)
+	t.BackgroundTransparency = 1; t.Font = Enum.Font.GothamBlack; t.TextSize = 9; t.TextColor3 = col; t.TextStrokeTransparency = 0; t.Text = lbl; t.ZIndex = 4; t.Parent = m
+end
+mk3DMarker(pickupZone.Position, Color3.fromRGB(74, 222, 128), "QUÁN")
+mk3DMarker(dropoffZone.Position, Color3.fromRGB(250, 204, 21), "KHÁCH")
+local pBikeDot = Instance.new("TextLabel"); pBikeDot.AnchorPoint = Vector2.new(0.5, 0.5); pBikeDot.Size = UDim2.fromOffset(20, 20)
+pBikeDot.BackgroundColor3 = Color3.fromRGB(239, 68, 68); pBikeDot.Font = Enum.Font.GothamBlack; pBikeDot.TextSize = 12
+pBikeDot.TextColor3 = Color3.new(1, 1, 1); pBikeDot.Text = "▲"; pBikeDot.ZIndex = 5; pBikeDot.Parent = pCanvas; Instance.new("UICorner", pBikeDot).CornerRadius = UDim.new(1, 0)
+local pFooter = Instance.new("TextLabel"); pFooter.Size = UDim2.new(1, 0, 0.07, 0); pFooter.Position = UDim2.new(0, 0, 0.93, 0)
+pFooter.BackgroundTransparency = 1; pFooter.Font = Enum.Font.GothamBold; pFooter.TextScaled = true; pFooter.TextColor3 = Color3.fromRGB(185, 200, 220); pFooter.Text = "[M] Hạ điện thoại"; pFooter.Parent = pBg
+
+-- Driver FP hands
+local drvVM = getOrCreateVM("DriverFPVM")
+local dArmL = mkPart(drvVM, "LeftArm", Vector3.new(0.38, 0.38, 1.15), grabGreen, Enum.Material.SmoothPlastic)
+local dHandL = mkPart(drvVM, "LeftHand", Vector3.new(0.40, 0.38, 0.40), skinColor, Enum.Material.SmoothPlastic)
+local dArmR = mkPart(drvVM, "RightArm", Vector3.new(0.38, 0.38, 1.15), grabGreen, Enum.Material.SmoothPlastic)
+local dHandR = mkPart(drvVM, "RightHand", Vector3.new(0.40, 0.38, 0.40), skinColor, Enum.Material.SmoothPlastic)
+
+local function setFolderVis(f: Folder, vis: boolean)
+	for _, d in ipairs(f:GetChildren()) do
+		if d:IsA("BasePart") then d.Transparency = if vis then 0 else 1
+		elseif d:IsA("ParticleEmitter") then d.Enabled = vis end
+	end
+end
+local function hideModel(m: Model)
+	for _, d in ipairs(m:GetDescendants()) do
+		if d:IsA("BasePart") then d.Transparency = 1
+		elseif d:IsA("ParticleEmitter") then d.Enabled = false end
+	end
+end
+local function setLocalCharHidden(h: boolean)
+	local ch = localPlayer.Character; if not ch then return end
+	local v = if h then 1 else 0
+	for _, d in ipairs(ch:GetDescendants()) do
+		if d:IsA("BasePart") or d:IsA("Decal") then (d :: any).LocalTransparencyModifier = v end
+	end
+end
+local function getMode(): string
+	if gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true then
+		return (localPlayer:GetAttribute("SoloViewMode") or "PassengerFP") :: string
+	end
+	local dUid = bike:GetAttribute(NetContract.BikeAttributes.DriverUserId) or 0
+	local pUid = bike:GetAttribute(NetContract.BikeAttributes.PassengerUserId) or 0
+	if pUid == localPlayer.UserId and dUid ~= localPlayer.UserId then return "PassengerFP"
+	elseif dUid == localPlayer.UserId then return "DriverFP" end
+	return "Combined"
+end
+
+if gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true then
+	localPlayer:SetAttribute("SoloViewMode", "PassengerFP")
+end
+
+local phoneLift, visRoll, visPitch, visSX, visSZ, visB, lastMode = 0, 0, 0, 0, 0, 0, ""
+
+RunService:BindToRenderStep("SpillSteerFirstPerson", Enum.RenderPriority.Camera.Value + 5, function(dt: number)
+	local cDt = math.min(dt, 0.08)
+	camera = workspace.CurrentCamera; if not camera then return end
+	if passVM.Parent ~= camera then passVM.Parent = camera end
+	if drvVM.Parent ~= camera then drvVM.Parent = camera end
+
+	local mode = getMode()
+	local isPassFP = (mode == "PassengerFP" or mode == "Passenger")
+	local isDrvFP = (mode == "DriverFP" or mode == "Driver")
+	if isPassFP or isDrvFP then
+		camera.CameraType = Enum.CameraType.Scriptable; setLocalCharHidden(true)
+	elseif lastMode == "PassengerFP" or lastMode == "Passenger" or lastMode == "DriverFP" or lastMode == "Driver" then
+		camera.CameraType = Enum.CameraType.Custom; setLocalCharHidden(false)
+	end
+	lastMode = mode
+
+	local speed = (bike:GetAttribute(NetContract.BikeAttributes.CurrentSpeed) or 0) :: number
+	local roll = (bike:GetAttribute("TrayRoll") or bike:GetAttribute(NetContract.BikeAttributes.TrayTilt) or 0) :: number
+	local pitch = (bike:GetAttribute("TrayPitch") or 0) :: number
+	local sX = (bike:GetAttribute("SloshX") or roll) :: number
+	local sZ = (bike:GetAttribute("SloshZ") or 0) :: number
+	local bY = (bike:GetAttribute("TrayBounce") or 0) :: number
+	local integ = (bike:GetAttribute(NetContract.BikeAttributes.PhoIntegrity) or 100) :: number
+	local temp = (bike:GetAttribute(NetContract.BikeAttributes.PhoTemperature) or 100) :: number
+	local phoneOpen = bike:GetAttribute(NetContract.BikeAttributes.PhoneOpen) == true
+	local dishId = (bike:GetAttribute("CurrentDishId") or gameState:GetAttribute("CurrentDishId") or "PHO") :: string
+	local spec = DishCatalog.get(dishId)
+
+	local a = math.min(1, cDt * 16)
+	visRoll += (roll - visRoll) * a; visPitch += (pitch - visPitch) * a
+	visSX += (sX - visSX) * a; visSZ += (sZ - visSZ) * a; visB += (bY - visB) * a
+	phoneLift += ((if phoneOpen then 1 else 0) - phoneLift) * math.min(1, cDt * 10)
+
+	local now, cf = os.clock(), chassis.CFrame
+	local bobY = math.sin(now * 9.5) * math.clamp(speed / 50, 0, 1) * 0.045
+
+	if isPassFP then
+		local camCF = cf * CFrame.new(0, 3.65 + bobY, 1.35) * CFrame.Angles(math.rad(-7), 0, 0)
+		camera.CFrame = camCF
+		hideModel(drvVM)
+		for _, p in ipairs({rArm, rHand, trayBase, trayRimF, trayRimB, trayRimL, trayRimR, lArm, lHand, phoneBody, phoneScreen}) do p.Transparency = 0 end
+		sgui.Enabled = true
+
+		local droopY, droopX = -phoneLift * 0.24, phoneLift * 0.14
+		local shX = if phoneOpen then math.sin(now * 24) * 0.025 else 0
+		local shZ = if phoneOpen then math.cos(now * 19) * 0.020 else 0
+		local scald = if spec.isScalding and math.sqrt(sX*sX + sZ*sZ) >= spec.spillThreshold then math.sin(now * 38) * 0.05 else 0
+
+		local trayCF = camCF * CFrame.new(0.76 + droopX + shX + scald, -0.44 + droopY + visB * 0.35 + shZ, -2.18)
+			* CFrame.Angles(math.rad(-visPitch * 20), math.rad(-10), math.rad(-visRoll * 26))
+		trayBase.CFrame = trayCF
+		trayRimF.CFrame = trayCF * CFrame.new(0, 0.08, -0.62); trayRimB.CFrame = trayCF * CFrame.new(0, 0.08, 0.62)
+		trayRimL.CFrame = trayCF * CFrame.new(-0.77, 0.08, 0); trayRimR.CFrame = trayCF * CFrame.new(0.77, 0.08, 0)
+		rHand.CFrame = trayCF * CFrame.new(-0.18, -0.14, 0.52)
+		rArm.CFrame = CFrame.lookAt((camCF * CFrame.new(1.38, -1.35 + droopY, -0.45)).Position, rHand.Position) * CFrame.new(0, 0, -0.65)
+
+		for id, f in pairs(dishModels) do setFolderVis(f, id == dishId) end
+		local iF, tF = math.clamp(integ / 100, 0, 1), math.clamp((temp - 40) / 60, 0, 1)
+
+		if dishId == "PHO" then
+			phoBowl.CFrame = trayCF * CFrame.new(0, 0.28, 0) * CFrame.Angles(0, 0, math.rad(90))
+			phoRim.CFrame = trayCF * CFrame.new(0, 0.44, 0) * CFrame.Angles(0, 0, math.rad(90))
+			local bCF = trayCF * CFrame.new(visSX * 0.09, 0.52 - (1 - iF) * 0.28, visSZ * 0.09) * CFrame.Angles(math.rad(-visSZ * 20), 0, math.rad(-visSX * 20))
+			phoBroth.CFrame = bCF * CFrame.Angles(0, 0, math.rad(90)); phoBroth.Color = spec.brothColorCold:Lerp(spec.brothColorHot, tF); phoBroth.Transparency = if iF <= 0.02 then 1 else 0
+			phoNoodles.CFrame = bCF * CFrame.new(0.02, 0.04, -0.10); phoHerbs.CFrame = bCF * CFrame.new(-0.16, 0.05, 0.08) * CFrame.Angles(0, 0, math.rad(90)); phoBeef.CFrame = bCF * CFrame.new(0.18, 0.05, 0.12)
+			phoStick1.CFrame = trayCF * CFrame.new(0.24, 0.60, 0) * CFrame.Angles(0, math.rad(28), math.rad(3)); phoStick2.CFrame = trayCF * CFrame.new(0.32, 0.60, 0) * CFrame.Angles(0, math.rad(28), math.rad(3))
+			phoSteam.Enabled = iF > 0.05; phoSteam.Rate = math.floor(2 + tF * 12)
+		elseif dishId == "BOBA" then
+			local aliveN = math.ceil(iF * 8)
+			for i, bc in ipairs(bobaCups) do
+				local tr = if i <= aliveN then 0 else 1
+				bc.cup.Transparency = tr; bc.pearls.Transparency = tr; bc.lid.Transparency = tr; bc.straw.Transparency = tr
+				local cCF = trayCF * CFrame.new(bc.baseOff.X + visSX * 0.22, bc.baseOff.Y, bc.baseOff.Z + visSZ * 0.20) * CFrame.Angles(math.rad(-visSZ * 8), 0, math.rad(-visSX * 8))
+				bc.cup.CFrame = cCF * CFrame.Angles(0, 0, math.rad(90)); bc.pearls.CFrame = cCF * CFrame.new(0, -0.15, 0) * CFrame.Angles(0, 0, math.rad(90))
+				bc.lid.CFrame = cCF * CFrame.new(0, 0.21, 0) * CFrame.Angles(0, 0, math.rad(90)); bc.straw.CFrame = cCF * CFrame.new(0, 0.34, 0) * CFrame.Angles(0, 0, math.rad(90))
+			end
+		elseif dishId == "PIZZA" then
+			local aliveN, curY = math.ceil(iF * 6), 0.12
+			for i, pb in ipairs(pizzaBoxes) do
+				local tr = if i <= aliveN then 0 else 1; pb.box.Transparency = tr; pb.stripe.Transparency = tr
+				local sw = (i / 6) ^ 1.5
+				local bCF = trayCF * CFrame.new(visSX * 0.35 * sw, curY, visSZ * 0.28 * sw) * CFrame.Angles(math.rad(-visSZ * 14 * sw), 0, math.rad(-visSX * 16 * sw))
+				pb.box.CFrame = bCF; pb.stripe.CFrame = bCF * CFrame.new(0, 0.06, 0); curY += 0.145
+			end
+		elseif dishId == "CAKE" then
+			local aliveN, curY = math.ceil(iF * 4), 0.06
+			for i, ct in ipairs(cakeTiers) do
+				local tr = if i <= aliveN then 0 else 1; ct.body.Transparency = tr; ct.frost.Transparency = tr
+				local sw = (i / 4) ^ 1.4
+				local tCF = trayCF * CFrame.new(visSX * 0.24 * sw, curY + ct.h * 0.5, visSZ * 0.20 * sw) * CFrame.Angles(math.rad(-visSZ * 12 * sw), 0, math.rad(-visSX * 14 * sw))
+				ct.body.CFrame = tCF * CFrame.Angles(0, 0, math.rad(90)); ct.frost.CFrame = tCF * CFrame.new(0, ct.h * 0.5, 0) * CFrame.Angles(0, 0, math.rad(90))
+				if i == aliveN then
+					candle.Transparency = 0; flame.Transparency = 0
+					candle.CFrame = tCF * CFrame.new(0, ct.h * 0.5 + 0.12, 0) * CFrame.Angles(0, 0, math.rad(90))
+					local fl = 0.08 + math.sin(now * 28) * 0.015; flame.Size = Vector3.new(fl, fl * 1.4, fl); flame.CFrame = tCF * CFrame.new(0, ct.h * 0.5 + 0.26, 0)
+				end
+				curY += ct.h
+			end
+			if aliveN == 0 then candle.Transparency = 1; flame.Transparency = 1 end
+		elseif dishId == "HOTPOT" then
+			hpBurner.CFrame = trayCF * CFrame.new(0, 0.13, 0) * CFrame.Angles(0, 0, math.rad(90))
+			hpFlame.CFrame = trayCF * CFrame.new(0, 0.20, 0) * CFrame.Angles(0, 0, math.rad(90))
+			hpFlame.Color = if math.sin(now * 22) > 0 then Color3.fromRGB(255, 138, 32) else Color3.fromRGB(255, 86, 22)
+			hpPot.CFrame = trayCF * CFrame.new(0, 0.42, 0) * CFrame.Angles(0, 0, math.rad(90))
+			hpRim.CFrame = trayCF * CFrame.new(0, 0.62, 0) * CFrame.Angles(0, 0, math.rad(90))
+			local hCF = trayCF * CFrame.new(visSX * 0.10, 0.63 + math.sin(now * 16) * 0.015 - (1 - iF) * 0.24, visSZ * 0.10) * CFrame.Angles(math.rad(-visSZ * 22), 0, math.rad(-visSX * 22))
+			hpBroth.CFrame = hCF * CFrame.Angles(0, 0, math.rad(90)); hpBroth.Color = spec.brothColorCold:Lerp(spec.brothColorHot, tF); hpBroth.Transparency = if iF <= 0.02 then 1 else 0
+			hpChili1.CFrame = hCF * CFrame.new(-0.18, 0.04, 0.10) * CFrame.Angles(0, 0, math.rad(90)); hpChili2.CFrame = hCF * CFrame.new(0.20, 0.04, -0.14) * CFrame.Angles(0, 0, math.rad(90))
+			hpSteam.Enabled = iF > 0.05; hpSteam.Rate = math.floor(6 + tF * 18)
+		end
+
+		local lowPCF = camCF * CFrame.new(-1.12, -1.28, -1.55) * CFrame.Angles(math.rad(-48), math.rad(28), math.rad(16))
+		local highPCF = camCF * CFrame.new(-0.84, -0.14, -1.48) * CFrame.Angles(math.rad(-6), math.rad(18), math.rad(2))
+		local pCF = lowPCF:Lerp(highPCF, phoneLift)
+		phoneBody.CFrame = pCF; phoneScreen.CFrame = pCF * CFrame.new(0, 0, 0.042)
+		lHand.CFrame = pCF * CFrame.new(-0.37, -0.28, 0.03)
+		lArm.CFrame = CFrame.lookAt((camCF * CFrame.new(-1.35, -1.45, -0.35)).Position, lHand.Position) * CFrame.new(0, 0, -0.62)
+
+		local u, v = worldToMap(chassis.Position)
+		pBikeDot.Position = UDim2.fromScale(u, v)
+		pBikeDot.Rotation = math.deg(math.atan2(cf.LookVector.X, -cf.LookVector.Z))
+		pWarn.BackgroundTransparency = if phoneOpen then (math.sin(now * 10) + 1) * 0.25 else 0.5
+	elseif isDrvFP then
+		local camCF = cf * CFrame.new(0, 3.75 + bobY, -0.25) * CFrame.Angles(math.rad(-9), 0, 0)
+		camera.CFrame = camCF
+		hideModel(passVM); sgui.Enabled = false
+		dArmL.Transparency = 0; dHandL.Transparency = 0; dArmR.Transparency = 0; dHandR.Transparency = 0
+		local barCF = cf * CFrame.new(0, 2.65, -1.65) * CFrame.Angles(0, math.rad(bike.FrontKnuckle.SteerHinge.CurrentAngle * 0.45), 0)
+		dHandL.CFrame = barCF * CFrame.new(-1.32, 0.05, 0.08); dHandR.CFrame = barCF * CFrame.new(1.32, 0.05, 0.08)
+		dArmL.CFrame = CFrame.lookAt((camCF * CFrame.new(-1.0, -0.95, -0.1)).Position, dHandL.Position) * CFrame.new(0, 0, -0.58)
+		dArmR.CFrame = CFrame.lookAt((camCF * CFrame.new(1.0, -0.95, -0.1)).Position, dHandR.Position) * CFrame.new(0, 0, -0.58)
+	else
+		hideModel(passVM); hideModel(drvVM); sgui.Enabled = false
+	end
+end)
+]]></ProtectedString>
+					<bool name="Disabled">false</bool>
+					<Content name="LinkedSource"><null></null></Content>
+					<token name="RunContext">0</token>
+					<string name="ScriptGuid">{A3F623D6-A20E-4B37-BFBA-C203A3177A02}</string>
+					<BinaryString name="AttributesSerialize"></BinaryString>
+					<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+					<bool name="DefinesCapabilities">false</bool>
+					<UniqueId name="HistoryId">00000000000000000000000000000000</UniqueId>
+					<string name="Name">FirstPersonRig</string>
+					<BinaryString name="SerializedOverrides"></BinaryString>
+					<int64 name="SourceAssetId">-1</int64>
+					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+					<UniqueId name="UniqueId">2c6b0ef7aab2fce60b496d47000024a5</UniqueId>
 				</Properties>
 			</Item>
 		</Item>
@@ -32565,165 +32974,124 @@ return NetContract]]></ProtectedString>
 					<Content name="LinkedSource"><null></null></Content>
 					<ProtectedString name="Source"><![CDATA[--!strict
 local GameConfig = require(script.Parent:WaitForChild("GameConfig"))
-
 export type TrayState = {
-	tilt: number, tiltVel: number,
-	roll: number, rollVel: number,
-	pitch: number, pitchVel: number,
-	sloshX: number, sloshZ: number,
-	sloshVelX: number, sloshVelZ: number,
-	bounceY: number, bounceVel: number,
-	spillDirX: number, spillDirZ: number,
-	inertiaX: number, inertiaZ: number,
-	integrity: number, temperature: number, lastReason: string,
+	tilt: number, tiltVel: number, roll: number, rollVel: number, pitch: number, pitchVel: number,
+	sloshX: number, sloshZ: number, sloshVelX: number, sloshVelZ: number,
+	bounceY: number, bounceVel: number, spillDirX: number, spillDirZ: number,
+	inertiaX: number, inertiaZ: number, integrity: number, temperature: number, lastReason: string,
 }
-
 export type StepInput = {
-	dt: number, inTransit: boolean,
-	passengerInput: number, passengerInputZ: number?, phoneOpen: boolean,
-	accelX: number?, accelZ: number?, verticalImpulse: number?,
-	disturbanceImpulse: number?, disturbanceImpulseZ: number?, disturbanceReason: string?,
+	dt: number, inTransit: boolean, passengerInput: number, passengerInputZ: number?, phoneOpen: boolean,
+	dish: any?, bikeSpeed: number?, simTime: number?, accelX: number?, accelZ: number?,
+	verticalImpulse: number?, disturbanceImpulse: number?, disturbanceImpulseZ: number?, disturbanceReason: string?,
 }
-
-export type StepResult = {
-	state: TrayState, spilledThisStep: number, isSpilling: boolean, cooledThisStep: number, waveAmp: number,
-}
+export type StepResult = { state: TrayState, spilledThisStep: number, isSpilling: boolean, cooledThisStep: number, waveAmp: number }
 
 local PhoPhysics = {}
-
 function PhoPhysics.newState(): TrayState
 	return {
 		tilt = 0, tiltVel = 0, roll = 0, rollVel = 0, pitch = 0, pitchVel = 0,
 		sloshX = 0, sloshZ = 0, sloshVelX = 0, sloshVelZ = 0,
 		bounceY = 0, bounceVel = 0, spillDirX = 0, spillDirZ = 0,
-		inertiaX = 0, inertiaZ = 0,
-		integrity = GameConfig.INTEGRITY_START, temperature = GameConfig.TEMP_START, lastReason = "None",
+		inertiaX = 0, inertiaZ = 0, integrity = GameConfig.INTEGRITY_START, temperature = GameConfig.TEMP_START, lastReason = "None",
 	}
 end
-
-function PhoPhysics.clampTilt(tilt: number): number
-	return math.clamp(tilt, GameConfig.TRAY_TILT_MIN, GameConfig.TRAY_TILT_MAX)
+function PhoPhysics.clampTilt(t: number): number return math.clamp(t, GameConfig.TRAY_TILT_MIN, GameConfig.TRAY_TILT_MAX) end
+function PhoPhysics.clampInput(a: number): number if a ~= a or a == math.huge or a == -math.huge then return 0 end return math.clamp(a, -1, 1) end
+function PhoPhysics.computeSpillRate(waveAmp: number, dish: any?): number
+	local thresh = (dish and dish.spillThreshold) or GameConfig.SPILL_THRESHOLD
+	local baseR = (dish and dish.spillRatePerSec) or GameConfig.SPILL_RATE_PER_SEC
+	local maxR = (dish and dish.maxSpillRatePerSec) or GameConfig.MAX_SPILL_RATE_PER_SEC
+	local absA = math.abs(waveAmp)
+	if absA < thresh then return 0 end
+	local frac = math.clamp((absA - thresh) / math.max(1e-4, GameConfig.TRAY_TILT_MAX - thresh), 0, 1)
+	return baseR + frac * (maxR - baseR)
 end
-
-function PhoPhysics.clampInput(inputAxis: number): number
-	if inputAxis ~= inputAxis or inputAxis == math.huge or inputAxis == -math.huge then return 0 end
-	return math.clamp(inputAxis, -1, 1)
-end
-
-function PhoPhysics.computeSpillRate(waveAmp: number): number
-	local absAmp = math.abs(waveAmp)
-	if absAmp < GameConfig.SPILL_THRESHOLD then return 0 end
-	local denom = math.max(1e-4, GameConfig.TRAY_TILT_MAX - GameConfig.SPILL_THRESHOLD)
-	local frac = math.clamp((absAmp - GameConfig.SPILL_THRESHOLD) / denom, 0, 1)
-	return GameConfig.SPILL_RATE_PER_SEC + frac * (GameConfig.MAX_SPILL_RATE_PER_SEC - GameConfig.SPILL_RATE_PER_SEC)
-end
-
 function PhoPhysics.detectDisturbance(forwardAccel: number, speed: number, yawRate: number, verticalDelta: number, velocityDelta: number, prevSideSign: number): (number, string)
-	local thresh, gains = GameConfig.DISTURBANCE_THRESHOLDS, GameConfig.DISTURBANCE_GAINS
-	local absVelDelta = math.abs(velocityDelta)
-	local lateralAccel = speed * yawRate
-	if absVelDelta >= thresh.CollisionImpulse then
-		local sign = if prevSideSign ~= 0 then prevSideSign else 1
-		return sign * gains.Collision * math.clamp(absVelDelta / thresh.CollisionImpulse, 1.0, 2.2), "Collision"
+	local th, g = GameConfig.DISTURBANCE_THRESHOLDS, GameConfig.DISTURBANCE_GAINS
+	if math.abs(velocityDelta) >= th.CollisionImpulse then
+		return (if prevSideSign ~= 0 then prevSideSign else 1) * g.Collision * math.clamp(math.abs(velocityDelta) / th.CollisionImpulse, 1, 2.2), "Collision"
 	end
-	if math.abs(verticalDelta) >= thresh.SpeedBumpVerticalDelta then
-		local sign = if prevSideSign ~= 0 then prevSideSign else 1
-		return sign * gains.SpeedBump * math.clamp(math.abs(verticalDelta) / thresh.SpeedBumpVerticalDelta, 1.0, 1.8), "SpeedBump"
+	if math.abs(verticalDelta) >= th.SpeedBumpVerticalDelta then
+		return (if prevSideSign ~= 0 then prevSideSign else 1) * g.SpeedBump * math.clamp(math.abs(verticalDelta) / th.SpeedBumpVerticalDelta, 1, 1.8), "SpeedBump"
 	end
-	if forwardAccel <= -thresh.HardBrakeDecel then
-		local sign = if prevSideSign ~= 0 then prevSideSign else 1
-		return sign * gains.HardBrake * math.clamp((-forwardAccel) / thresh.HardBrakeDecel, 1.0, 1.8), "HardBrake"
+	if forwardAccel <= -th.HardBrakeDecel then
+		return (if prevSideSign ~= 0 then prevSideSign else 1) * g.HardBrake * math.clamp((-forwardAccel) / th.HardBrakeDecel, 1, 1.8), "HardBrake"
 	end
-	if math.abs(lateralAccel) >= thresh.SharpTurnLateral then
-		local sign = if lateralAccel >= 0 then -1 else 1
-		return sign * gains.SharpTurn * math.clamp(math.abs(lateralAccel) / thresh.SharpTurnLateral, 1.0, 1.8), "SharpTurn"
+	local lat = speed * yawRate
+	if math.abs(lat) >= th.SharpTurnLateral then
+		return (if lat >= 0 then -1 else 1) * g.SharpTurn * math.clamp(math.abs(lat) / th.SharpTurnLateral, 1, 1.8), "SharpTurn"
 	end
 	return 0, "None"
 end
-
 function PhoPhysics.step(prev: TrayState, input: StepInput): StepResult
 	local dt = math.clamp(input.dt, 0, 0.1)
 	if dt <= 0 then
-		local wAmp = math.sqrt((prev.sloshX or prev.tilt) ^ 2 + (prev.sloshZ or 0) ^ 2)
-		return { state = table.clone(prev), spilledThisStep = 0, isSpilling = wAmp >= GameConfig.SPILL_THRESHOLD, cooledThisStep = 0, waveAmp = wAmp }
+		local w = math.sqrt((prev.sloshX or prev.tilt)^2 + (prev.sloshZ or 0)^2)
+		return { state = table.clone(prev), spilledThisStep = 0, isSpilling = w >= ((input.dish and input.dish.spillThreshold) or GameConfig.SPILL_THRESHOLD), cooledThisStep = 0, waveAmp = w }
 	end
+	local dish = input.dish
+	local roll, rollVel = prev.roll or prev.tilt or 0, prev.rollVel or prev.tiltVel or 0
+	local pitch, pitchVel = prev.pitch or 0, prev.pitchVel or 0
+	local sloshX, sloshZ = prev.sloshX or prev.tilt or 0, prev.sloshZ or 0
+	local sloshVelX, sloshVelZ = prev.sloshVelX or prev.tiltVel or 0, prev.sloshVelZ or 0
+	local bounceY, bounceVel = prev.bounceY or 0, prev.bounceVel or 0
+	local integrity, temperature, lastReason = prev.integrity, prev.temperature, prev.lastReason
 
-	local roll = prev.roll or prev.tilt or 0
-	local rollVel = prev.rollVel or prev.tiltVel or 0
-	local pitch = prev.pitch or 0
-	local pitchVel = prev.pitchVel or 0
-	local sloshX = prev.sloshX or prev.tilt or 0
-	local sloshZ = prev.sloshZ or 0
-	local sloshVelX = prev.sloshVelX or prev.tiltVel or 0
-	local sloshVelZ = prev.sloshVelZ or 0
-	local bounceY = prev.bounceY or 0
-	local bounceVel = prev.bounceVel or 0
-	local integrity = prev.integrity
-	local temperature = prev.temperature
-	local lastReason = prev.lastReason
-
-	local playerX = PhoPhysics.clampInput(input.passengerInput)
-	local playerZ = PhoPhysics.clampInput(input.passengerInputZ or 0)
+	local pX, pZ = PhoPhysics.clampInput(input.passengerInput), PhoPhysics.clampInput(input.passengerInputZ or 0)
 	local phoneOpen = input.phoneOpen == true
-	local accelX = input.accelX or 0
-	local accelZ = input.accelZ or 0
-	local gEff = GameConfig.SLOSH_GRAVITY_EFF or 36.0
+	local gEff = (dish and dish.sloshGravityEff) or GameConfig.SLOSH_GRAVITY_EFF or 54
 	local impScale = if phoneOpen then GameConfig.PHONE_OPEN_DISTURBANCE_MULTIPLIER else 1.0
+	local bumpScale = if input.disturbanceReason == "SpeedBump" and dish and dish.bumpScale then dish.bumpScale else 1.0
 
-	local impX = input.disturbanceImpulse or 0
-	local impZ = input.disturbanceImpulseZ or 0
+	local impX, impZ = (input.disturbanceImpulse or 0) * bumpScale, (input.disturbanceImpulseZ or 0) * bumpScale
 	if (impX ~= 0 or impZ ~= 0) and impX == impX and impZ == impZ then
-		sloshVelX += impX * impScale
-		sloshVelZ += impZ * impScale
-		rollVel += impX * 0.55 * impScale
-		pitchVel += impZ * 0.55 * impScale
+		sloshVelX += impX * impScale; sloshVelZ += impZ * impScale
+		rollVel += impX * 0.55 * impScale; pitchVel += impZ * 0.55 * impScale
 		if input.disturbanceReason and input.disturbanceReason ~= "None" then lastReason = input.disturbanceReason end
 	end
-
-	local vertImp = input.verticalImpulse or 0
-	if vertImp ~= 0 and vertImp == vertImp then bounceVel += vertImp end
-	local kB, cB = GameConfig.TRAY_BOUNCE_STIFFNESS or 46.0, GameConfig.TRAY_BOUNCE_DAMPER or 6.2
-	bounceVel += (-kB * bounceY - cB * bounceVel) * dt
+	local vImp = (input.verticalImpulse or 0) * bumpScale
+	if vImp ~= 0 and vImp == vImp then bounceVel += vImp end
+	bounceVel += (-(GameConfig.TRAY_BOUNCE_STIFFNESS or 46) * bounceY - (GameConfig.TRAY_BOUNCE_DAMPER or 6.2) * bounceVel) * dt
 	bounceY = math.clamp(bounceY + bounceVel * dt, -0.35, 0.75)
 	local bounceAmp = 1 + math.clamp(math.abs(bounceVel) * 0.08, 0, 0.65)
 
-	local stabScale = if phoneOpen then GameConfig.PHONE_OPEN_COUNTER_SCALE else 1.0
-	local kTray, cTray = GameConfig.TRAY_SPRING_STIFFNESS * stabScale, GameConfig.TRAY_DAMPER
-	local fCounter = GameConfig.PASSENGER_COUNTER_FORCE * stabScale
-
+	local stab = if phoneOpen then GameConfig.PHONE_OPEN_COUNTER_SCALE else 1.0
+	local kTray = ((dish and dish.traySpringStiffness) or GameConfig.TRAY_SPRING_STIFFNESS) * stab
+	local fCtr = ((dish and dish.passengerCounterForce) or GameConfig.PASSENGER_COUNTER_FORCE) * stab
 	local phoneDrainX = 0
 	if phoneOpen then
-		local drainSign = if roll >= 0 then 1 else -1
-		if math.abs(roll) < 0.02 and math.abs(sloshX) < 0.02 then drainSign = 1
-		elseif math.abs(roll) < 0.02 then drainSign = if sloshX >= 0 then 1 else -1 end
-		phoneDrainX = drainSign * (GameConfig.PHONE_OPEN_DRAIN_RATE * 10.8)
+		local ds = if roll >= 0 then 1 else -1
+		if math.abs(roll) < 0.02 and math.abs(sloshX) < 0.02 then ds = 1
+		elseif math.abs(roll) < 0.02 then ds = if sloshX >= 0 then 1 else -1 end
+		phoneDrainX = ds * (GameConfig.PHONE_OPEN_DRAIN_RATE * 10.8)
 	end
-
-	rollVel += (-kTray * roll - cTray * rollVel + playerX * fCounter + phoneDrainX) * dt
-	pitchVel += (-kTray * pitch - cTray * pitchVel + playerZ * fCounter) * dt
-	roll = math.clamp(roll + rollVel * dt, -1, 1)
-	pitch = math.clamp(pitch + pitchVel * dt, -1, 1)
+	rollVel += (-kTray * roll - GameConfig.TRAY_DAMPER * rollVel + pX * fCtr + phoneDrainX) * dt
+	pitchVel += (-kTray * pitch - GameConfig.TRAY_DAMPER * pitchVel + pZ * fCtr) * dt
+	roll = math.clamp(roll + rollVel * dt, -1, 1); pitch = math.clamp(pitch + pitchVel * dt, -1, 1)
 	if math.abs(roll) >= 1 and roll * rollVel > 0 then rollVel *= -0.18 end
 	if math.abs(pitch) >= 1 and pitch * pitchVel > 0 then pitchVel *= -0.18 end
 
-	local inertiaX = math.clamp(-accelX / gEff, -1.5, 1.5)
-	local inertiaZ = math.clamp(-accelZ / gEff, -1.5, 1.5)
-	local tiltCouple = GameConfig.TRAY_GRAVITY_COUPLING or 1.35
-	local omega = GameConfig.SLOSH_NATURAL_FREQ or 4.6
-	local zeta = GameConfig.SLOSH_DAMPING_RATIO or 0.28
+	local inertiaX = math.clamp(-(input.accelX or 0) / gEff, -1.5, 1.5)
+	local inertiaZ = math.clamp(-(input.accelZ or 0) / gEff, -1.5, 1.5)
+	local omega = (dish and dish.sloshNaturalFreq) or GameConfig.SLOSH_NATURAL_FREQ or 4.6
+	local zeta = (dish and dish.sloshDampingRatio) or GameConfig.SLOSH_DAMPING_RATIO or 0.36
 	local omega2, damp = omega * omega, 2 * zeta * omega
-
-	local forceX = (inertiaX * bounceAmp + roll * tiltCouple) * omega2
-	local forceZ = (inertiaZ * bounceAmp + pitch * tiltCouple) * omega2
+	local windGain = (dish and dish.windSwayGain) or 0
+	local windX = 0
+	if windGain > 0 and (input.bikeSpeed or 0) > 20 then
+		windX = math.sin((input.simTime or 0) * 5.2) * windGain * math.clamp(((input.bikeSpeed or 0) - 20) / 32, 0, 1) * 0.95
+	end
+	local forceX = (inertiaX * bounceAmp + roll * (GameConfig.TRAY_GRAVITY_COUPLING or 1.35) + windX) * omega2
+	local forceZ = (inertiaZ * bounceAmp + pitch * (GameConfig.TRAY_GRAVITY_COUPLING or 1.35)) * omega2
 	if phoneOpen then forceX += phoneDrainX * 1.45 end
 
 	sloshVelX += (-omega2 * sloshX - damp * sloshVelX + forceX) * dt
 	sloshVelZ += (-omega2 * sloshZ - damp * sloshVelZ + forceZ) * dt
-	sloshX += sloshVelX * dt
-	sloshZ += sloshVelZ * dt
+	sloshX += sloshVelX * dt; sloshZ += sloshVelZ * dt
 
 	local waveAmp = math.sqrt(sloshX * sloshX + sloshZ * sloshZ)
-	local spillDirX, spillDirZ = prev.spillDirX or 0, prev.spillDirZ or 0
+	local sDirX, sDirZ = prev.spillDirX or 0, prev.spillDirZ or 0
 	if waveAmp > 1.0 then
 		local nx, nz = sloshX / waveAmp, sloshZ / waveAmp
 		sloshX, sloshZ = nx, nz
@@ -32732,41 +33100,36 @@ function PhoPhysics.step(prev: TrayState, input: StepInput): StepResult
 		waveAmp = 1.0
 	end
 
-	local domTilt = if math.abs(sloshX) >= math.abs(sloshZ) then sloshX else sloshZ
-	local domVel = if math.abs(sloshX) >= math.abs(sloshZ) then sloshVelX else sloshVelZ
-
-	local spillRate = PhoPhysics.computeSpillRate(waveAmp)
+	local spillRate = PhoPhysics.computeSpillRate(waveAmp, dish)
 	local spilled, isSpilling = 0, spillRate > 0
 	if isSpilling then
-		if waveAmp > 0.01 then spillDirX, spillDirZ = sloshX / waveAmp, sloshZ / waveAmp end
+		if waveAmp > 0.01 then sDirX, sDirZ = sloshX / waveAmp, sloshZ / waveAmp end
 		if integrity > GameConfig.INTEGRITY_MIN then
-			local effRate = spillRate * (if phoneOpen then 1.25 else 1.0)
-			local nextInt = math.max(GameConfig.INTEGRITY_MIN, integrity - effRate * dt)
-			spilled = integrity - nextInt
-			integrity = nextInt
+			local nextInt = math.max(GameConfig.INTEGRITY_MIN, integrity - spillRate * (if phoneOpen then 1.25 else 1.0) * dt)
+			spilled = integrity - nextInt; integrity = nextInt
+			if dish and dish.isScalding and spilled > 0.2 then sloshVelX += (if sDirX >= 0 then -1 else 1) * 0.55 end
 		end
 	end
 
+	local coolRate = (dish and dish.tempCoolRatePerSec) or GameConfig.TEMP_COOL_RATE_PER_SEC
 	local cooled = 0
 	if input.inTransit and temperature > GameConfig.TEMP_MIN then
-		local nextTemp = math.max(GameConfig.TEMP_MIN, temperature - GameConfig.TEMP_COOL_RATE_PER_SEC * dt)
-		cooled = temperature - nextTemp
-		temperature = nextTemp
+		local nt = math.max(GameConfig.TEMP_MIN, temperature - coolRate * dt)
+		cooled = temperature - nt; temperature = nt
 	end
-
+	local domTilt = if math.abs(sloshX) >= math.abs(sloshZ) then sloshX else sloshZ
+	local domVel = if math.abs(sloshX) >= math.abs(sloshZ) then sloshVelX else sloshVelZ
 	return {
 		state = {
-			tilt = math.clamp(domTilt, -1, 1), tiltVel = domVel,
-			roll = roll, rollVel = rollVel, pitch = pitch, pitchVel = pitchVel,
+			tilt = math.clamp(domTilt, -1, 1), tiltVel = domVel, roll = roll, rollVel = rollVel, pitch = pitch, pitchVel = pitchVel,
 			sloshX = sloshX, sloshZ = sloshZ, sloshVelX = sloshVelX, sloshVelZ = sloshVelZ,
-			bounceY = bounceY, bounceVel = bounceVel, spillDirX = spillDirX, spillDirZ = spillDirZ,
+			bounceY = bounceY, bounceVel = bounceVel, spillDirX = sDirX, spillDirZ = sDirZ,
 			inertiaX = math.clamp(inertiaX, -1, 1), inertiaZ = math.clamp(inertiaZ, -1, 1),
 			integrity = integrity, temperature = temperature, lastReason = lastReason,
 		},
 		spilledThisStep = spilled, isSpilling = isSpilling, cooledThisStep = cooled, waveAmp = waveAmp,
 	}
 end
-
 return PhoPhysics
 ]]></ProtectedString>
 					<string name="ScriptGuid">{E6ED1814-3F1B-4C64-9B46-095E7823566D}</string>
@@ -32866,6 +33229,99 @@ return RatingCalculator
 					<int64 name="SourceAssetId">-1</int64>
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">2c6b0ef7aab2fce60b496d47000012e9</UniqueId>
+				</Properties>
+			</Item>
+			<Item class="ModuleScript" referent="RBX27C00C46DE08482B9EC952686C4A9EB7">
+				<Properties>
+					<Content name="LinkedSource"><null></null></Content>
+					<ProtectedString name="Source"><![CDATA[--!strict
+export type DishId = "PHO" | "BOBA" | "PIZZA" | "CAKE" | "HOTPOT"
+export type DishSpec = {
+	id: DishId, name: string, shortName: string, difficultyStars: number, difficultyLabel: string,
+	badgeColor: Color3, rewardMultiplier: number,
+	sloshNaturalFreq: number, sloshDampingRatio: number, sloshGravityEff: number,
+	traySpringStiffness: number, passengerCounterForce: number,
+	spillThreshold: number, spillRatePerSec: number, maxSpillRatePerSec: number,
+	bumpScale: number, windSwayGain: number, tempCoolRatePerSec: number, tempOptimalC: number,
+	isScalding: boolean, isDiscreteUnits: boolean, unitCount: number,
+	brothColorHot: Color3, brothColorCold: Color3, hasSteam: boolean,
+}
+local DishCatalog = {}
+DishCatalog.ORDER = { "PHO", "BOBA", "PIZZA", "CAKE", "HOTPOT" } :: { DishId }
+DishCatalog.DISHES = {
+	PHO = {
+		id = "PHO", name = "Tô Phở Nóng", shortName = "Phở", difficultyStars = 1, difficultyLabel = "Dễ",
+		badgeColor = Color3.fromRGB(234, 179, 8), rewardMultiplier = 1.0,
+		sloshNaturalFreq = 4.6, sloshDampingRatio = 0.36, sloshGravityEff = 54.0,
+		traySpringStiffness = 6.5, passengerCounterForce = 10.5,
+		spillThreshold = 0.75, spillRatePerSec = 18.0, maxSpillRatePerSec = 36.0,
+		bumpScale = 1.0, windSwayGain = 0.0, tempCoolRatePerSec = 0.5, tempOptimalC = 90,
+		isScalding = false, isDiscreteUnits = false, unitCount = 1,
+		brothColorHot = Color3.fromRGB(232, 168, 52), brothColorCold = Color3.fromRGB(168, 128, 72), hasSteam = true,
+	},
+	BOBA = {
+		id = "BOBA", name = "Khay Trà Sữa 8 Ly", shortName = "Trà Sữa", difficultyStars = 2, difficultyLabel = "Vừa",
+		badgeColor = Color3.fromRGB(244, 114, 182), rewardMultiplier = 1.25,
+		sloshNaturalFreq = 5.4, sloshDampingRatio = 0.24, sloshGravityEff = 46.0,
+		traySpringStiffness = 6.2, passengerCounterForce = 11.2,
+		spillThreshold = 0.70, spillRatePerSec = 20.0, maxSpillRatePerSec = 42.0,
+		bumpScale = 1.15, windSwayGain = 0.05, tempCoolRatePerSec = 0.15, tempOptimalC = 82,
+		isScalding = false, isDiscreteUnits = true, unitCount = 8,
+		brothColorHot = Color3.fromRGB(198, 146, 98), brothColorCold = Color3.fromRGB(172, 128, 86), hasSteam = false,
+	},
+	PIZZA = {
+		id = "PIZZA", name = "Chồng 6 Hộp Pizza", shortName = "Pizza", difficultyStars = 3, difficultyLabel = "Khó",
+		badgeColor = Color3.fromRGB(249, 115, 22), rewardMultiplier = 1.5,
+		sloshNaturalFreq = 3.8, sloshDampingRatio = 0.26, sloshGravityEff = 42.0,
+		traySpringStiffness = 5.6, passengerCounterForce = 10.2,
+		spillThreshold = 0.66, spillRatePerSec = 22.0, maxSpillRatePerSec = 44.0,
+		bumpScale = 1.2, windSwayGain = 0.85, tempCoolRatePerSec = 0.65, tempOptimalC = 88,
+		isScalding = false, isDiscreteUnits = true, unitCount = 6,
+		brothColorHot = Color3.fromRGB(224, 178, 118), brothColorCold = Color3.fromRGB(192, 152, 102), hasSteam = true,
+	},
+	CAKE = {
+		id = "CAKE", name = "Tháp Bánh Kem 4 Tầng", shortName = "Bánh Kem", difficultyStars = 4, difficultyLabel = "Rất Khó",
+		badgeColor = Color3.fromRGB(236, 72, 153), rewardMultiplier = 1.75,
+		sloshNaturalFreq = 3.5, sloshDampingRatio = 0.22, sloshGravityEff = 37.0,
+		traySpringStiffness = 5.0, passengerCounterForce = 9.8,
+		spillThreshold = 0.60, spillRatePerSec = 25.0, maxSpillRatePerSec = 50.0,
+		bumpScale = 1.48, windSwayGain = 0.35, tempCoolRatePerSec = 0.20, tempOptimalC = 80,
+		isScalding = false, isDiscreteUnits = true, unitCount = 4,
+		brothColorHot = Color3.fromRGB(255, 198, 218), brothColorCold = Color3.fromRGB(232, 178, 198), hasSteam = false,
+	},
+	HOTPOT = {
+		id = "HOTPOT", name = "Nồi Lẩu Đang Sôi VIP", shortName = "Lẩu VIP", difficultyStars = 5, difficultyLabel = "Ác Mộng",
+		badgeColor = Color3.fromRGB(239, 68, 68), rewardMultiplier = 2.0,
+		sloshNaturalFreq = 5.0, sloshDampingRatio = 0.20, sloshGravityEff = 33.0,
+		traySpringStiffness = 4.6, passengerCounterForce = 9.5,
+		spillThreshold = 0.54, spillRatePerSec = 28.0, maxSpillRatePerSec = 56.0,
+		bumpScale = 1.35, windSwayGain = 0.15, tempCoolRatePerSec = 0.85, tempOptimalC = 92,
+		isScalding = true, isDiscreteUnits = false, unitCount = 1,
+		brothColorHot = Color3.fromRGB(220, 56, 32), brothColorCold = Color3.fromRGB(148, 52, 38), hasSteam = true,
+	},
+} :: { [DishId]: DishSpec }
+
+function DishCatalog.get(dishId: string?): DishSpec
+	if dishId and DishCatalog.DISHES[dishId :: DishId] then return DishCatalog.DISHES[dishId :: DishId] end
+	return DishCatalog.DISHES.PHO
+end
+function DishCatalog.nextId(currentId: string?): DishId
+	local idx = 1
+	for i, id in ipairs(DishCatalog.ORDER) do if id == currentId then idx = i; break end end
+	return DishCatalog.ORDER[(idx % #DishCatalog.ORDER) + 1]
+end
+return DishCatalog
+]]></ProtectedString>
+					<string name="ScriptGuid">{0799FE9C-136D-4CA7-B530-EE2B76AFED9E}</string>
+					<BinaryString name="AttributesSerialize"></BinaryString>
+					<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+					<bool name="DefinesCapabilities">false</bool>
+					<UniqueId name="HistoryId">00000000000000000000000000000000</UniqueId>
+					<string name="Name">DishCatalog</string>
+					<BinaryString name="SerializedOverrides"></BinaryString>
+					<int64 name="SourceAssetId">-1</int64>
+					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+					<UniqueId name="UniqueId">2c6b0ef7aab2fce60b496d4700002356</UniqueId>
 				</Properties>
 			</Item>
 		</Item>
@@ -33454,6 +33910,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("GameConfig"))
 local NetContract = require(Shared:WaitForChild("NetContract"))
 local PhoPhysics = require(Shared:WaitForChild("PhoPhysics"))
+local DishCatalog = require(Shared:WaitForChild("DishCatalog"))
 
 local _, remotes = NetContract.EnsureRemotes()
 local gameState = NetContract.EnsureGameState()
@@ -33612,7 +34069,9 @@ RunService.Heartbeat:Connect(function(dt: number)
 
 	local inTransit = gameState:GetAttribute(NetContract.GameStateAttributes.OrderPhase) == NetContract.OrderPhase.InTransit
 	local phoneOpen = bike:GetAttribute(NetContract.BikeAttributes.PhoneOpen) == true
+	local dishSpec = DishCatalog.get((bike:GetAttribute("CurrentDishId") or "PHO") :: string)
 	state = PhoPhysics.step(state, {
+		dish = dishSpec, bikeSpeed = planarSpeed, simTime = now,
 		dt = cDt, inTransit = inTransit, passengerInput = activeX, passengerInputZ = activeZ,
 		phoneOpen = phoneOpen, accelX = accelX, accelZ = accelZ, verticalImpulse = verticalImp,
 		disturbanceImpulse = impulseX, disturbanceImpulseZ = impulseZ, disturbanceReason = reason,
@@ -33700,6 +34159,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("GameConfig"))
 local NetContract = require(Shared:WaitForChild("NetContract"))
 local RatingCalculator = require(Shared:WaitForChild("RatingCalculator"))
+local DishCatalog = require(Shared:WaitForChild("DishCatalog"))
 
 local _, remotes = NetContract.EnsureRemotes()
 local gameState = NetContract.EnsureGameState()
@@ -33711,20 +34171,26 @@ local pickupZone = testCourse:WaitForChild(GameConfig.ZONES.PickupPart) :: BaseP
 local dropoffZone = testCourse:WaitForChild(GameConfig.ZONES.DropoffPart) :: BasePart
 local pickupPrompt = pickupZone:FindFirstChildOfClass("ProximityPrompt")
 local dropoffPrompt = dropoffZone:FindFirstChildOfClass("ProximityPrompt")
-
 local resetPhoEvent = ServerScriptService:WaitForChild("ResetPhoState") :: BindableEvent
 
 local BIKE_SPAWN_CF = CFrame.new(0, 2.0, -4)
 local orderStartClock = 0
 
+local function setDish(dishId: string)
+	local spec = DishCatalog.get(dishId)
+	gameState:SetAttribute("CurrentDishId", spec.id)
+	gameState:SetAttribute("DishName", spec.name)
+	gameState:SetAttribute("DishDifficulty", spec.difficultyStars)
+	bike:SetAttribute("CurrentDishId", spec.id)
+	bike:SetAttribute("DishName", spec.name)
+	bike:SetAttribute("DishDifficulty", spec.difficultyStars)
+end
+setDish("PHO")
+
 local function setPhase(phase: string)
 	gameState:SetAttribute(NetContract.GameStateAttributes.OrderPhase, phase)
-	if pickupPrompt then
-		pickupPrompt.Enabled = (phase == NetContract.OrderPhase.Idle or phase == NetContract.OrderPhase.Delivered)
-	end
-	if dropoffPrompt then
-		dropoffPrompt.Enabled = (phase == NetContract.OrderPhase.InTransit)
-	end
+	if pickupPrompt then pickupPrompt.Enabled = (phase == NetContract.OrderPhase.Idle or phase == NetContract.OrderPhase.Delivered) end
+	if dropoffPrompt then dropoffPrompt.Enabled = (phase == NetContract.OrderPhase.InTransit) end
 end
 
 local function isWithinZone(player: Player?, zone: BasePart): boolean
@@ -33737,10 +34203,8 @@ local function isWithinZone(player: Player?, zone: BasePart): boolean
 end
 
 local function acceptOrder(player: Player?, bypassRangeCheck: boolean?)
-	local phase = gameState:GetAttribute(NetContract.GameStateAttributes.OrderPhase)
-	if phase == NetContract.OrderPhase.InTransit then return end
+	if gameState:GetAttribute(NetContract.GameStateAttributes.OrderPhase) == NetContract.OrderPhase.InTransit then return end
 	if not bypassRangeCheck and not isWithinZone(player, pickupZone) then return end
-
 	resetPhoEvent:Fire()
 	orderStartClock = os.clock()
 	gameState:SetAttribute(NetContract.GameStateAttributes.OrderStartTime, orderStartClock)
@@ -33749,41 +34213,32 @@ local function acceptOrder(player: Player?, bypassRangeCheck: boolean?)
 end
 
 local function deliverOrder(player: Player?, bypassRangeCheck: boolean?)
-	local phase = gameState:GetAttribute(NetContract.GameStateAttributes.OrderPhase)
-	if phase ~= NetContract.OrderPhase.InTransit then return end
+	if gameState:GetAttribute(NetContract.GameStateAttributes.OrderPhase) ~= NetContract.OrderPhase.InTransit then return end
 	if not bypassRangeCheck and not isWithinZone(player, dropoffZone) then return end
-
-	local speed = bike:GetAttribute(NetContract.BikeAttributes.CurrentSpeed) or 0
-	if speed > GameConfig.DROPOFF_MAX_SPEED + 15 then return end
-
+	if (bike:GetAttribute(NetContract.BikeAttributes.CurrentSpeed) or 0) > GameConfig.DROPOFF_MAX_SPEED + 15 then return end
 	local elapsed = math.max(0, os.clock() - orderStartClock)
 	local integrity = bike:GetAttribute(NetContract.BikeAttributes.PhoIntegrity) or GameConfig.INTEGRITY_START
 	local temperature = bike:GetAttribute(NetContract.BikeAttributes.PhoTemperature) or GameConfig.TEMP_START
-
 	local rating = RatingCalculator.calculate(integrity, elapsed, temperature)
+	local spec = DishCatalog.get(bike:GetAttribute("CurrentDishId") :: string?)
+	local payout = math.floor(rating.totalScore * 100 * spec.rewardMultiplier + 0.5)
 	gameState:SetAttribute(NetContract.GameStateAttributes.ElapsedTime, rating.elapsedSeconds)
 	setPhase(NetContract.OrderPhase.Delivered)
-
 	remotes.DeliveryResult:FireAllClients({
-		stars = rating.stars,
-		totalScore = rating.totalScore,
-		integrity = rating.integrity,
-		elapsedSeconds = rating.elapsedSeconds,
-		temperature = rating.temperature,
-		integrityScore = rating.integrityScore,
-		timeScore = rating.timeScore,
-		tempScore = rating.tempScore,
+		stars = rating.stars, totalScore = rating.totalScore, integrity = rating.integrity,
+		elapsedSeconds = rating.elapsedSeconds, temperature = rating.temperature,
+		integrityScore = rating.integrityScore, timeScore = rating.timeScore, tempScore = rating.tempScore,
+		dishId = spec.id, dishName = spec.name, difficultyStars = spec.difficultyStars,
+		payout = payout, rewardMultiplier = spec.rewardMultiplier,
 	})
 end
 
-local function restartRun()
+local function restartRun(advanceDish: boolean?)
 	bike:PivotTo(BIKE_SPAWN_CF)
 	for _, desc in ipairs(bike:GetDescendants()) do
-		if desc:IsA("BasePart") then
-			desc.AssemblyLinearVelocity = Vector3.zero
-			desc.AssemblyAngularVelocity = Vector3.zero
-		end
+		if desc:IsA("BasePart") then desc.AssemblyLinearVelocity = Vector3.zero; desc.AssemblyAngularVelocity = Vector3.zero end
 	end
+	if advanceDish then setDish(DishCatalog.nextId(bike:GetAttribute("CurrentDishId") :: string?)) end
 	bike:SetAttribute(NetContract.BikeAttributes.CurrentSpeed, 0)
 	bike:SetAttribute(NetContract.BikeAttributes.PhoneOpen, false)
 	resetPhoEvent:Fire()
@@ -33796,35 +34251,28 @@ end
 setPhase(NetContract.OrderPhase.Idle)
 gameState:SetAttribute(NetContract.GameStateAttributes.OrderStartTime, 0)
 gameState:SetAttribute(NetContract.GameStateAttributes.ElapsedTime, 0)
-
-if pickupPrompt then
-	pickupPrompt.Triggered:Connect(function(player)
-		acceptOrder(player, true)
-	end)
-end
-
-if dropoffPrompt then
-	dropoffPrompt.Triggered:Connect(function(player)
-		deliverOrder(player, true)
-	end)
-end
+if pickupPrompt then pickupPrompt.Triggered:Connect(function(p) acceptOrder(p, true) end) end
+if dropoffPrompt then dropoffPrompt.Triggered:Connect(function(p) deliverOrder(p, true) end) end
 
 remotes.OrderAction.OnServerEvent:Connect(function(player: Player, payload: any)
 	if type(payload) ~= "table" or type(payload.action) ~= "string" then return end
 	local action = payload.action
 	if action == NetContract.OrderActionType.AcceptOrder then
+		if type(payload.dishId) == "string" then setDish(payload.dishId) end
 		acceptOrder(player, false)
 	elseif action == NetContract.OrderActionType.DeliverOrder then
 		deliverOrder(player, false)
 	elseif action == NetContract.OrderActionType.RestartRun then
-		restartRun()
+		restartRun(payload.advanceDish == true)
+	elseif action == "SelectDish" and type(payload.dishId) == "string" then
+		setDish(payload.dishId)
+		resetPhoEvent:Fire()
 	end
 end)
 
-RunService.Heartbeat:Connect(function(_dt: number)
+RunService.Heartbeat:Connect(function()
 	if gameState:GetAttribute(NetContract.GameStateAttributes.OrderPhase) == NetContract.OrderPhase.InTransit then
-		local elapsed = math.max(0, os.clock() - orderStartClock)
-		gameState:SetAttribute(NetContract.GameStateAttributes.ElapsedTime, math.floor(elapsed * 10 + 0.5) / 10)
+		gameState:SetAttribute(NetContract.GameStateAttributes.ElapsedTime, math.floor(math.max(0, os.clock() - orderStartClock) * 10 + 0.5) / 10)
 	end
 end)
 ]]></ProtectedString>

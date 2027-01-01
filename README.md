@@ -27,12 +27,20 @@ Bản prototype test nhanh tính năng trong **Roblox Studio** cho game giao hà
 | `R` (hoặc nút `DỰNG XE [R]`) | Tài xế / Phụ xe | Dựng lại xe nếu bị lật (không reset Phở/giờ) |
 | `F` (hoặc nút trên màn hình) | Chung | Nhận đơn tại Quán Phở / Giao đơn tại Khách Hàng |
 | `Q` / `E` / Kéo thanh trượt / Giữ chuột phải rê ngang | Phụ xe | Nghiêng khay chống quán tính giữ thăng bằng Tô Phở |
-| `M` (hoặc nút `[M] Điện thoại / Bản đồ`) | Phụ xe | Mở/đóng Smartphone GPS Minimap (**tăng độ bất ổn / trượt khay!**) |
-| `1` | Phụ xe | Hô nhanh: **`"Rẽ trái!"`** |
-| `2` | Phụ xe | Hô nhanh: **`"Rẽ phải!"`** |
-| `3` | Phụ xe | Hô nhanh: **`"Đi chậm lại!"`** |
-| `4` | Phụ xe | Hô nhanh: **`"Sắp đổ rồi!"`** |
-| `Tab` (hoặc nút góc trên trái) | Solo Test | Chuyển góc nhìn: `Solo Kết Hợp` → `Góc Tài Xế (Mù Map)` → `Góc Phụ Xe` |
+| `M` (hoặc nút `[M] Điện thoại / Bản đồ`) | Phụ xe | Nâng/hạ **Smartphone 3D trên tay trái** (bản đồ GPS trực tiếp, **tay phải yếu đi và rung!**) |
+| `N` (hoặc thanh chọn góc trên phải) | Chung | Đổi giữa **5 món ăn** với độ khó rơi & vật lý riêng biệt |
+| `1`–`4` | Phụ xe | Hô nhanh: `"Rẽ trái!"`, `"Rẽ phải!"`, `"Đi chậm lại!"`, `"Sắp đổ rồi!"` |
+| `Tab` (hoặc nút góc trên trái) | Solo Test | Chuyển góc nhìn: **`Phụ Xe Góc 1 (Món + ĐT)`** → **`Tài Xế Góc 1 (Mù Map)`** → **`Solo Kết Hợp (Góc 3)`** |
+
+## 5 Món Giao Hàng & Độ Khó Vật Lý (`DishCatalog.luau`)
+
+| Món ăn | Độ khó | Thưởng | Đặc trưng vật lý |
+|---|---|---|---|
+| **Tô Phở Nóng** | ★☆☆☆☆ (Dễ) | `x1.0` | Nước lèo vàng sóng sánh 2D, đọng vũng trên đường (`spillThresh=0.75`). |
+| **Khay Trà Sữa 8 Ly** | ★★☆☆☆ (Vừa) | `x1.25` | 8 ly rời trượt trên khay, giảm từng ly `8/8 → 0/8` (`damp=0.24`, nguội chậm). |
+| **Chồng 6 Hộp Pizza** | ★★★☆☆ (Khó) | `x1.5` | Xếp cao che tầm nhìn, **lắc theo gió** khi chạy nhanh (`windSwayGain=0.85`). |
+| **Tháp Bánh Kem 4 Tầng** | ★★★★☆ (Rất Khó) | `x1.75` | Cao dễ đổ, rất sợ gờ giảm tốc (`bumpScale=1.48`), sụp từng tầng `4/4 → 0/4`. |
+| **Nồi Lẩu Đang Sôi VIP** | ★★★★★ (Ác Mộng) | `x2.0` | Dễ tràn nhất (`spillThresh=0.54`), nguội nhanh, **tràn gây bỏng giật tay!** |
 
 ## Cấu trúc dự án
 

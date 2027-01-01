@@ -11,6 +11,7 @@ local UserInputService = game:GetService("UserInputService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("GameConfig"))
 local NetContract = require(Shared:WaitForChild("NetContract"))
+local DishCatalog = require(Shared:WaitForChild("DishCatalog"))
 
 local _, remotes = NetContract.EnsureRemotes()
 local gameState = NetContract.EnsureGameState()
@@ -24,7 +25,7 @@ if localPlayer:GetAttribute("TraySliderAxisZ") == nil then
 	localPlayer:SetAttribute("TraySliderAxisZ", 0)
 end
 if localPlayer:GetAttribute("SoloViewMode") == nil then
-	localPlayer:SetAttribute("SoloViewMode", "Combined")
+	localPlayer:SetAttribute("SoloViewMode", "PassengerFP")
 end
 
 local function isSoloMode(): boolean
@@ -39,7 +40,7 @@ local function isPassenger(): boolean
 	return (bike:GetAttribute(NetContract.BikeAttributes.PassengerUserId) or 0) == localPlayer.UserId
 end
 
-local lastCycleTime, lastPhoneToggleTime, lastOrderActionTime = 0, 0, 0
+local lastCycleTime, lastPhoneToggleTime, lastOrderActionTime, lastDishTime = 0, 0, 0, 0
 
 local function cycleSoloView()
 	if not isSoloMode() then return end
@@ -47,8 +48,24 @@ local function cycleSoloView()
 	if now - lastCycleTime < 0.15 then return end
 	lastCycleTime = now
 	local cur = localPlayer:GetAttribute("SoloViewMode")
-	local nextMode = if cur == "Combined" then "Driver" elseif cur == "Driver" then "Passenger" else "Combined"
+	local nextMode = "PassengerFP"
+	if cur == "PassengerFP" or cur == "Passenger" then
+		nextMode = "DriverFP"
+	elseif cur == "DriverFP" or cur == "Driver" then
+		nextMode = "Combined"
+	else
+		nextMode = "PassengerFP"
+	end
 	localPlayer:SetAttribute("SoloViewMode", nextMode)
+end
+
+local function cycleDish()
+	local now = os.clock()
+	if now - lastDishTime < 0.2 then return end
+	lastDishTime = now
+	local cur = (bike:GetAttribute("CurrentDishId") or gameState:GetAttribute("CurrentDishId") or "PHO") :: string
+	local nextId = DishCatalog.nextId(cur)
+	remotes.OrderAction:FireServer({ action = "SelectDish", dishId = nextId })
 end
 
 local function togglePhone()
@@ -142,6 +159,7 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gp: boolean)
 	elseif kc == GameConfig.KEYBINDS.Horn then fireHorn(true)
 	elseif kc == GameConfig.KEYBINDS.TogglePhone then togglePhone()
 	elseif kc == GameConfig.KEYBINDS.ResetBike then fireReset()
+	elseif kc == Enum.KeyCode.N then cycleDish()
 	elseif kc == GameConfig.KEYBINDS.Interact then fireNearestOrderAction()
 	elseif kc == GameConfig.CALLOUTS.LEFT.keybind then fireCallout("LEFT")
 	elseif kc == GameConfig.CALLOUTS.RIGHT.keybind then fireCallout("RIGHT")

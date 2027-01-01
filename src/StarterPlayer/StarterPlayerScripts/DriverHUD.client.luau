@@ -47,8 +47,8 @@ end
 local statusBar = Instance.new("Frame")
 statusBar.Name = "OrderStatusBar"
 statusBar.AnchorPoint = Vector2.new(0.5, 0)
-statusBar.Position = UDim2.new(0.5, 0, 0, 10)
-statusBar.Size = UDim2.fromOffset(290, 44)
+statusBar.Position = UDim2.new(0.41, 0, 0, 12)
+statusBar.Size = UDim2.fromOffset(232, 42)
 statusBar.BackgroundColor3 = Color3.fromRGB(30, 32, 38)
 statusBar.BackgroundTransparency = 0.12
 statusBar.Parent = gui
@@ -312,7 +312,7 @@ local function shouldShowDriverHud(): boolean
 	local soloActive = gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true
 	if soloActive then
 		local mode = localPlayer:GetAttribute("SoloViewMode")
-		return mode ~= "Passenger"
+		return mode ~= "Passenger" and mode ~= "PassengerFP"
 	end
 	local driverUid = bike:GetAttribute(NetContract.BikeAttributes.DriverUserId) or 0
 	local passengerUid = bike:GetAttribute(NetContract.BikeAttributes.PassengerUserId) or 0

@@ -12,6 +12,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("GameConfig"))
 local NetContract = require(Shared:WaitForChild("NetContract"))
 local PhoPhysics = require(Shared:WaitForChild("PhoPhysics"))
+local DishCatalog = require(Shared:WaitForChild("DishCatalog"))
 
 local _, remotes = NetContract.EnsureRemotes()
 local gameState = NetContract.EnsureGameState()
@@ -220,6 +221,8 @@ RunService.Heartbeat:Connect(function(dt: number)
 
 	local inTransit = gameState:GetAttribute(NetContract.GameStateAttributes.OrderPhase) == NetContract.OrderPhase.InTransit
 	local phoneOpen = bike:GetAttribute(NetContract.BikeAttributes.PhoneOpen) == true
+	local dishId = (bike:GetAttribute("CurrentDishId") or gameState:GetAttribute("CurrentDishId") or "PHO") :: string
+	local dishSpec = DishCatalog.get(dishId)
 
 	local res = PhoPhysics.step(state, {
 		dt = clampedDt,
@@ -227,6 +230,9 @@ RunService.Heartbeat:Connect(function(dt: number)
 		passengerInput = activeX,
 		passengerInputZ = activeZ,
 		phoneOpen = phoneOpen,
+		dish = dishSpec,
+		bikeSpeed = planarSpeed,
+		simTime = now,
 		accelX = accelX,
 		accelZ = accelZ,
 		verticalImpulse = verticalImp,

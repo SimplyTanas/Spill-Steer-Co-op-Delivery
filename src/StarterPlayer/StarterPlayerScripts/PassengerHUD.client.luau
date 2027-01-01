@@ -11,6 +11,7 @@ local UserInputService = game:GetService("UserInputService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("GameConfig"))
 local NetContract = require(Shared:WaitForChild("NetContract"))
+local DishCatalog = require(Shared:WaitForChild("DishCatalog"))
 local AudioClient = require(script.Parent:WaitForChild("AudioClient"))
 
 local _, remotes = NetContract.EnsureRemotes()
@@ -564,7 +565,7 @@ addCorner(restartBtn, 10)
 
 restartBtn.Activated:Connect(function()
 	modal.Visible = false
-	remotes.OrderAction:FireServer({ action = NetContract.OrderActionType.RestartRun })
+	remotes.OrderAction:FireServer({ action = NetContract.OrderActionType.RestartRun, advanceDish = true })
 end)
 
 remotes.DeliveryResult.OnClientEvent:Connect(function(payload: any)
@@ -573,12 +574,16 @@ remotes.DeliveryResult.OnClientEvent:Connect(function(payload: any)
 	end
 	local stars = math.clamp(math.floor((payload.stars or 1) + 0.5), 1, 5)
 	starsLabel.Text = string.rep("★", stars) .. string.rep("☆", 5 - stars)
+	local dName = payload.dishName or "Tô Phở Nóng"
+	local payout = payload.payout or math.floor((payload.totalScore or 0) * 100)
 	breakdownLabel.Text = string.format(
-		"Điểm tổng: %.1f / 100\nĐộ nguyên vẹn Phở: %.1f%%\nThời gian giao: %.1fs\nNhiệt độ khi giao: %.1f°C",
+		"Món: %s\nĐiểm: %.1f/100 • Nguyên vẹn: %.1f%%\nThời gian: %.1fs • Nhiệt: %.1f°C\nThưởng: +%dđ",
+		dName,
 		payload.totalScore or 0,
 		payload.integrity or 0,
 		payload.elapsedSeconds or 0,
-		payload.temperature or 40
+		payload.temperature or 40,
+		payout
 	)
 	modal.Visible = true
 	AudioClient.Play("DeliveryComplete")
@@ -601,7 +606,7 @@ local function shouldShowPassengerHud(): boolean
 	local soloActive = gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true
 	if soloActive then
 		local mode = localPlayer:GetAttribute("SoloViewMode")
-		return mode ~= "Driver"
+		return mode ~= "Driver" and mode ~= "DriverFP"
 	end
 	local driverUid = bike:GetAttribute(NetContract.BikeAttributes.DriverUserId) or 0
 	local passengerUid = bike:GetAttribute(NetContract.BikeAttributes.PassengerUserId) or 0
@@ -625,12 +630,14 @@ RunService.RenderStepped:Connect(function()
 	local phoneOpen = bike:GetAttribute(NetContract.BikeAttributes.PhoneOpen) == true
 	local reason = (bike:GetAttribute(NetContract.BikeAttributes.LastDisturbanceReason) or "None") :: string
 
+	local dishId = (bike:GetAttribute("CurrentDishId") or gameState:GetAttribute("CurrentDishId") or "PHO") :: string
+	local spec = DishCatalog.get(dishId)
 	local waveAmp = math.sqrt(sloshX * sloshX + sloshZ * sloshZ)
 	local frac = (math.clamp(tilt, -1, 1) + 1) * 0.5
 	tiltNeedle.Position = UDim2.fromScale(frac, 0.5)
-	local needleColor = if waveAmp >= GameConfig.SPILL_THRESHOLD
+	local needleColor = if waveAmp >= spec.spillThreshold
 		then Color3.fromRGB(255, 62, 62)
-		elseif waveAmp >= 0.45 then Color3.fromRGB(255, 178, 56)
+		elseif waveAmp >= spec.spillThreshold * 0.65 then Color3.fromRGB(255, 178, 56)
 		else Color3.fromRGB(112, 240, 152)
 	tiltNeedle.BackgroundColor3 = needleColor
 
@@ -638,17 +645,34 @@ RunService.RenderStepped:Connect(function()
 	local rx = math.clamp(sloshX, -1, 1) * 0.40
 	local rz = math.clamp(sloshZ, -1, 1) * 0.40
 	brothBlob.Position = UDim2.fromScale(0.5 + rx, 0.5 + rz)
-	brothBlob.BackgroundColor3 = if waveAmp >= GameConfig.SPILL_THRESHOLD
+	brothBlob.BackgroundColor3 = if waveAmp >= spec.spillThreshold
 		then Color3.fromRGB(239, 68, 68)
-		else Color3.fromRGB(232, 168, 52)
+		else spec.brothColorHot
+	spillRing.Size = UDim2.fromOffset(math.floor(92 * spec.spillThreshold), math.floor(92 * spec.spillThreshold))
 	gForceDot.Position = UDim2.fromScale(0.5 + math.clamp(inX, -1, 1) * 0.36, 0.5 + math.clamp(inZ, -1, 1) * 0.36)
 
-	integrityLabel.Text = string.format("Tô Phở: %.0f%%", integrity)
+	if spec.isDiscreteUnits then
+		local left = math.ceil(math.clamp(integrity / 100, 0, 1) * spec.unitCount)
+		local unitWord = if spec.id == "BOBA" then "ly" elseif spec.id == "PIZZA" then "hộp" else "tầng"
+		integrityLabel.Text = string.format("%s: %d/%d %s", spec.shortName, left, spec.unitCount, unitWord)
+	else
+		integrityLabel.Text = string.format("%s: %.0f%%", spec.shortName, integrity)
+	end
+	trayHeader.Text = string.format("GIỮ %s (%s) [Q/E/↑↓]", string.upper(spec.shortName), string.rep("★", spec.difficultyStars))
 	tempLabel.Text = string.format("Nhiệt độ: %.0f°C", temp)
-	reasonBadge.Text = REASON_LABELS[reason] or reason
-	reasonBadge.BackgroundColor3 = if reason == "None" then Color3.fromRGB(64, 70, 84) else Color3.fromRGB(210, 74, 52)
+	if spec.isScalding and waveAmp >= spec.spillThreshold then
+		reasonBadge.Text = "! BỎNG NÓNG !"
+		reasonBadge.BackgroundColor3 = Color3.fromRGB(220, 38, 38)
+	else
+		reasonBadge.Text = REASON_LABELS[reason] or reason
+		reasonBadge.BackgroundColor3 = if reason == "None" then Color3.fromRGB(64, 70, 84) else Color3.fromRGB(210, 74, 52)
+	end
 
-	phoneFrame.Visible = show and phoneOpen
+	-- In PassengerFP, the LIVE 3D Smartphone in your LEFT hand IS the GPS minimap!
+	-- Keep the 2D popup only for 3rd-person Combined mode.
+	local mode = (localPlayer:GetAttribute("SoloViewMode") or "PassengerFP") :: string
+	local isFP = (mode == "PassengerFP" or mode == "Passenger")
+	phoneFrame.Visible = show and phoneOpen and not isFP
 	phoneToggleBtn.Text = if phoneOpen then "[M] Đóng ĐT / Bản đồ" else "[M] Điện thoại / Bản đồ"
 	phoneToggleBtn.BackgroundColor3 = if phoneOpen then Color3.fromRGB(205, 58, 58) else Color3.fromRGB(38, 98, 200)
 

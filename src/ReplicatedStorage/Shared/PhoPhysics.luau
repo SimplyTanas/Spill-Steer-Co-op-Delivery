@@ -35,6 +35,9 @@ export type StepInput = {
 	passengerInput: number, -- X roll counter-input [-1, 1]
 	passengerInputZ: number?, -- Z pitch counter-input [-1, 1] (optional)
 	phoneOpen: boolean,
+	dish: any?, -- optional DishCatalog.DishSpec overriding physics constants
+	bikeSpeed: number?, -- studs/s for aerodynamic wind sway (Pizza/Cake!)
+	simTime: number?, -- clock time for deterministic wind oscillation
 	accelX: number?, -- bike local lateral accel (studs/s^2, +right)
 	accelZ: number?, -- bike local longitudinal accel (studs/s^2, +backward/braking)
 	verticalImpulse: number?, -- upward jounce velocity kick from bumps (studs/s)
@@ -88,14 +91,17 @@ function PhoPhysics.clampInput(inputAxis: number): number
 	return math.clamp(inputAxis, -1, 1)
 end
 
-function PhoPhysics.computeSpillRate(waveAmp: number): number
+function PhoPhysics.computeSpillRate(waveAmp: number, dish: any?): number
+	local thresh = if dish and dish.spillThreshold then dish.spillThreshold else GameConfig.SPILL_THRESHOLD
+	local baseRate = if dish and dish.spillRatePerSec then dish.spillRatePerSec else GameConfig.SPILL_RATE_PER_SEC
+	local maxRate = if dish and dish.maxSpillRatePerSec then dish.maxSpillRatePerSec else GameConfig.MAX_SPILL_RATE_PER_SEC
 	local absAmp = math.abs(waveAmp)
-	if absAmp < GameConfig.SPILL_THRESHOLD then
+	if absAmp < thresh then
 		return 0
 	end
-	local denom = math.max(1e-4, GameConfig.TRAY_TILT_MAX - GameConfig.SPILL_THRESHOLD)
-	local frac = math.clamp((absAmp - GameConfig.SPILL_THRESHOLD) / denom, 0, 1)
-	return GameConfig.SPILL_RATE_PER_SEC + frac * (GameConfig.MAX_SPILL_RATE_PER_SEC - GameConfig.SPILL_RATE_PER_SEC)
+	local denom = math.max(1e-4, GameConfig.TRAY_TILT_MAX - thresh)
+	local frac = math.clamp((absAmp - thresh) / denom, 0, 1)
+	return baseRate + frac * (maxRate - baseRate)
 end
 
 function PhoPhysics.detectDisturbance(
@@ -167,18 +173,20 @@ function PhoPhysics.step(prev: TrayState, input: StepInput): StepResult
 	local temperature = prev.temperature
 	local lastReason = prev.lastReason
 
+	local dish = input.dish
 	local playerX = PhoPhysics.clampInput(input.passengerInput)
 	local playerZ = PhoPhysics.clampInput(input.passengerInputZ or 0)
 	local phoneOpen = input.phoneOpen == true
 
 	local accelX = input.accelX or 0
 	local accelZ = input.accelZ or 0
-	local gEff = GameConfig.SLOSH_GRAVITY_EFF or 36.0
-	local impScale = if phoneOpen then GameConfig.PHONE_OPEN_DISTURBANCE_MULTIPLIER else 1.0
+	local gEff = (dish and dish.sloshGravityEff) or GameConfig.SLOSH_GRAVITY_EFF or 54.0
+	local impScale = (if phoneOpen then GameConfig.PHONE_OPEN_DISTURBANCE_MULTIPLIER else 1.0)
+	local bumpScale = if input.disturbanceReason == "SpeedBump" and dish and dish.bumpScale then dish.bumpScale else 1.0
 
 	-- Discrete impulse kicks (SpeedBumps, HardBrake spike, Collisions)
-	local impX = input.disturbanceImpulse or 0
-	local impZ = input.disturbanceImpulseZ or 0
+	local impX = (input.disturbanceImpulse or 0) * bumpScale
+	local impZ = (input.disturbanceImpulseZ or 0) * bumpScale
 	if (impX ~= 0 or impZ ~= 0) and impX == impX and impZ == impZ then
 		sloshVelX += impX * impScale
 		sloshVelZ += impZ * impScale
@@ -191,7 +199,7 @@ function PhoPhysics.step(prev: TrayState, input: StepInput): StepResult
 	end
 
 	-- Vertical bump bounce (spring-damper) couples into slosh splashing!
-	local vertImp = input.verticalImpulse or 0
+	local vertImp = (input.verticalImpulse or 0) * bumpScale
 	if vertImp ~= 0 and vertImp == vertImp then
 		bounceVel += vertImp
 	end
@@ -205,9 +213,9 @@ function PhoPhysics.step(prev: TrayState, input: StepInput): StepResult
 
 	-- 1) Tray Rigid-Body Orientation (passenger hands tilt tray against inertia)
 	local stabScale = if phoneOpen then GameConfig.PHONE_OPEN_COUNTER_SCALE else 1.0
-	local kTray = GameConfig.TRAY_SPRING_STIFFNESS * stabScale
+	local kTray = ((dish and dish.traySpringStiffness) or GameConfig.TRAY_SPRING_STIFFNESS) * stabScale
 	local cTray = GameConfig.TRAY_DAMPER
-	local fCounter = GameConfig.PASSENGER_COUNTER_FORCE * stabScale
+	local fCounter = ((dish and dish.passengerCounterForce) or GameConfig.PASSENGER_COUNTER_FORCE) * stabScale
 
 	-- Holding Phone leaves only 1 hand -> tray drifts steadily outward!
 	local phoneDrainX = 0
@@ -242,13 +250,23 @@ function PhoPhysics.step(prev: TrayState, input: StepInput): StepResult
 
 	-- Couple tray tilt angle into liquid: tilting tray +X slides liquid toward +X
 	local tiltCouple = GameConfig.TRAY_GRAVITY_COUPLING or 1.35
-	local omega = GameConfig.SLOSH_NATURAL_FREQ or 4.6
-	local zeta = GameConfig.SLOSH_DAMPING_RATIO or 0.28
+	local omega = (dish and dish.sloshNaturalFreq) or GameConfig.SLOSH_NATURAL_FREQ or 4.6
+	local zeta = (dish and dish.sloshDampingRatio) or GameConfig.SLOSH_DAMPING_RATIO or 0.36
 	local omega2 = omega * omega
 	local damp = 2 * zeta * omega
 
-	-- Driving term: liquid responds to inertial acceleration + bowl tilt gravity
-	local forceX = (inertiaX * bounceAmp + roll * tiltCouple) * omega2
+	-- Aerodynamic wind sway on tall stacks (Pizza / Cake!) above 20 studs/s
+	local windGain = (dish and dish.windSwayGain) or 0
+	local windX = 0
+	local bikeSpd = input.bikeSpeed or 0
+	if windGain > 0 and bikeSpd > 20 then
+		local windFrac = math.clamp((bikeSpd - 20) / 32, 0, 1)
+		local t = input.simTime or 0
+		windX = math.sin(t * 5.2) * windGain * windFrac * 0.95
+	end
+
+	-- Driving term: liquid responds to inertial acceleration + bowl tilt gravity + wind sway
+	local forceX = (inertiaX * bounceAmp + roll * tiltCouple + windX) * omega2
 	local forceZ = (inertiaZ * bounceAmp + pitch * tiltCouple) * omega2
 
 	-- Phone open also injects micro-hand-tremor wobble
@@ -284,8 +302,8 @@ function PhoPhysics.step(prev: TrayState, input: StepInput): StepResult
 	local domTilt = if math.abs(sloshX) >= math.abs(sloshZ) then sloshX else sloshZ
 	local domVel = if math.abs(sloshX) >= math.abs(sloshZ) then sloshVelX else sloshVelZ
 
-	-- 3) Polar Rim-Overtop Spilling
-	local spillRate = PhoPhysics.computeSpillRate(waveAmp)
+	-- 3) Polar Rim-Overtop Spilling (uses DishCatalog difficulty curve!)
+	local spillRate = PhoPhysics.computeSpillRate(waveAmp, dish)
 	local spilled = 0
 	local isSpilling = spillRate > 0
 	if isSpilling then
@@ -298,13 +316,18 @@ function PhoPhysics.step(prev: TrayState, input: StepInput): StepResult
 			local nextIntegrity = math.max(GameConfig.INTEGRITY_MIN, integrity - effectiveRate * dt)
 			spilled = integrity - nextIntegrity
 			integrity = nextIntegrity
+			-- Scalding Hotpot ("Nồi Lẩu") jolts the passenger's hand slightly when splashing!
+			if dish and dish.isScalding and spilled > 0.2 then
+				sloshVelX += (if spillDirX >= 0 then -1 else 1) * 0.55
+			end
 		end
 	end
 
-	-- 4) Monotonic Cooling Temperature
+	-- 4) Monotonic Cooling Temperature (per-dish cooling rate!)
+	local coolRate = (dish and dish.tempCoolRatePerSec) or GameConfig.TEMP_COOL_RATE_PER_SEC
 	local cooled = 0
 	if input.inTransit and temperature > GameConfig.TEMP_MIN then
-		local nextTemp = math.max(GameConfig.TEMP_MIN, temperature - GameConfig.TEMP_COOL_RATE_PER_SEC * dt)
+		local nextTemp = math.max(GameConfig.TEMP_MIN, temperature - coolRate * dt)
 		cooled = temperature - nextTemp
 		temperature = nextTemp
 	end

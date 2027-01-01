@@ -10,6 +10,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("GameConfig"))
 local NetContract = require(Shared:WaitForChild("NetContract"))
 local RatingCalculator = require(Shared:WaitForChild("RatingCalculator"))
+local DishCatalog = require(Shared:WaitForChild("DishCatalog"))
 
 local _, remotes = NetContract.EnsureRemotes()
 local gameState = NetContract.EnsureGameState()
@@ -26,6 +27,18 @@ local resetPhoEvent = ServerScriptService:WaitForChild("ResetPhoState") :: Binda
 
 local BIKE_SPAWN_CF = CFrame.new(0, 2.0, -4)
 local orderStartClock = 0
+
+local function setDish(dishId: string)
+	local spec = DishCatalog.get(dishId)
+	gameState:SetAttribute("CurrentDishId", spec.id)
+	gameState:SetAttribute("DishName", spec.name)
+	gameState:SetAttribute("DishDifficulty", spec.difficultyStars)
+	bike:SetAttribute("CurrentDishId", spec.id)
+	bike:SetAttribute("DishName", spec.name)
+	bike:SetAttribute("DishDifficulty", spec.difficultyStars)
+end
+
+setDish("PHO")
 
 local function setPhase(phase: string)
 	gameState:SetAttribute(NetContract.GameStateAttributes.OrderPhase, phase)
@@ -86,6 +99,8 @@ local function deliverOrder(player: Player?, bypassRangeCheck: boolean?)
 	local temperature = bike:GetAttribute(NetContract.BikeAttributes.PhoTemperature) or GameConfig.TEMP_START
 
 	local rating = RatingCalculator.calculate(integrity, elapsed, temperature)
+	local spec = DishCatalog.get(bike:GetAttribute("CurrentDishId") :: string?)
+	local payout = math.floor(rating.totalScore * 100 * spec.rewardMultiplier + 0.5)
 	gameState:SetAttribute(NetContract.GameStateAttributes.ElapsedTime, rating.elapsedSeconds)
 	setPhase(NetContract.OrderPhase.Delivered)
 
@@ -98,17 +113,25 @@ local function deliverOrder(player: Player?, bypassRangeCheck: boolean?)
 		integrityScore = rating.integrityScore,
 		timeScore = rating.timeScore,
 		tempScore = rating.tempScore,
+		dishId = spec.id,
+		dishName = spec.name,
+		difficultyStars = spec.difficultyStars,
+		payout = payout,
+		rewardMultiplier = spec.rewardMultiplier,
 	})
 end
 
-local function restartRun()
-	-- Reset bike back to start lane facing PickupZone and refill Pho
+local function restartRun(advanceDish: boolean?)
+	-- Reset bike back to start lane facing PickupZone and refill dish
 	bike:PivotTo(BIKE_SPAWN_CF)
 	for _, desc in ipairs(bike:GetDescendants()) do
 		if desc:IsA("BasePart") then
 			desc.AssemblyLinearVelocity = Vector3.zero
 			desc.AssemblyAngularVelocity = Vector3.zero
 		end
+	end
+	if advanceDish then
+		setDish(DishCatalog.nextId(bike:GetAttribute("CurrentDishId") :: string?))
 	end
 	bike:SetAttribute(NetContract.BikeAttributes.CurrentSpeed, 0)
 	bike:SetAttribute(NetContract.BikeAttributes.PhoneOpen, false)
@@ -142,11 +165,17 @@ remotes.OrderAction.OnServerEvent:Connect(function(player: Player, payload: any)
 	end
 	local action = payload.action
 	if action == NetContract.OrderActionType.AcceptOrder then
+		if type(payload.dishId) == "string" then
+			setDish(payload.dishId)
+		end
 		acceptOrder(player, false)
 	elseif action == NetContract.OrderActionType.DeliverOrder then
 		deliverOrder(player, false)
 	elseif action == NetContract.OrderActionType.RestartRun then
-		restartRun()
+		restartRun(payload.advanceDish == true)
+	elseif action == "SelectDish" and type(payload.dishId) == "string" then
+		setDish(payload.dishId)
+		resetPhoEvent:Fire()
 	end
 end)
 
