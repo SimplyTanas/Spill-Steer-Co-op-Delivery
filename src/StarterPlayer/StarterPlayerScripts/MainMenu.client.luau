@@ -27,6 +27,8 @@ local playerGui = localPlayer:WaitForChild("PlayerGui")
 localPlayer:SetAttribute("MenuOpen", true)
 if localPlayer:GetAttribute("SfxMuted") == nil then localPlayer:SetAttribute("SfxMuted", false) end
 if localPlayer:GetAttribute("CamShakeEnabled") == nil then localPlayer:SetAttribute("CamShakeEnabled", true) end
+if localPlayer:GetAttribute("GraphicsQuality") == nil then localPlayer:SetAttribute("GraphicsQuality", "Cao") end
+if localPlayer:GetAttribute("TimeOfDayPreset") == nil then localPlayer:SetAttribute("TimeOfDayPreset", "Chiều vàng") end
 if localPlayer:GetAttribute("MouseSensScale") == nil then localPlayer:SetAttribute("MouseSensScale", 1.0) end
 if localPlayer:GetAttribute("SoloViewMode") == nil then localPlayer:SetAttribute("SoloViewMode", "PassengerFP") end
 
@@ -317,18 +319,18 @@ gClose.Activated:Connect(function() guideModal.Visible = false end)
 local setModal = Instance.new("Frame")
 setModal.Name = "SettingsModal"
 setModal.AnchorPoint = Vector2.new(0.5, 0.5); setModal.Position = UDim2.fromScale(0.5, 0.5)
-setModal.Size = UDim2.fromOffset(400, 290); setModal.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
+setModal.Size = UDim2.fromOffset(468, 438); setModal.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
 setModal.Visible = false; setModal.ZIndex = 30; setModal.Parent = root
 addCorner(setModal, 18); addStroke(setModal, Color3.fromRGB(250, 204, 21), 3)
 
 local sTitle = Instance.new("TextLabel")
-sTitle.Position = UDim2.fromOffset(20, 14); sTitle.Size = UDim2.fromOffset(360, 32)
+sTitle.Position = UDim2.fromOffset(20, 14); sTitle.Size = UDim2.fromOffset(428, 32)
 sTitle.BackgroundTransparency = 1; sTitle.Font = Enum.Font.GothamBlack; sTitle.TextSize = 20
 sTitle.TextColor3 = Color3.fromRGB(255, 232, 148); sTitle.Text = "CÀI ĐẶT"; sTitle.ZIndex = 31; sTitle.Parent = setModal
 
 local sfxBtn = Instance.new("TextButton")
 sfxBtn.Name = "ToggleSfxButton"
-sfxBtn.Position = UDim2.fromOffset(30, 68); sfxBtn.Size = UDim2.fromOffset(340, 44)
+sfxBtn.Position = UDim2.fromOffset(28, 58); sfxBtn.Size = UDim2.fromOffset(412, 40)
 sfxBtn.BackgroundColor3 = Color3.fromRGB(34, 178, 86); sfxBtn.Font = Enum.Font.GothamBold; sfxBtn.TextSize = 14
 sfxBtn.TextColor3 = Color3.new(1, 1, 1); sfxBtn.Text = "Âm thanh hiệu ứng (SFX): BẬT"; sfxBtn.ZIndex = 31; sfxBtn.Parent = setModal
 addCorner(sfxBtn, 10)
@@ -338,7 +340,7 @@ end)
 
 local shakeBtn = Instance.new("TextButton")
 shakeBtn.Name = "ToggleShakeButton"
-shakeBtn.Position = UDim2.fromOffset(30, 126); shakeBtn.Size = UDim2.fromOffset(340, 44)
+shakeBtn.Position = UDim2.fromOffset(28, 108); shakeBtn.Size = UDim2.fromOffset(412, 40)
 shakeBtn.BackgroundColor3 = Color3.fromRGB(34, 178, 86); shakeBtn.Font = Enum.Font.GothamBold; shakeBtn.TextSize = 14
 shakeBtn.TextColor3 = Color3.new(1, 1, 1); shakeBtn.Text = "Rung camera va chạm: BẬT"; shakeBtn.ZIndex = 31; shakeBtn.Parent = setModal
 addCorner(shakeBtn, 10)
@@ -346,9 +348,79 @@ shakeBtn.Activated:Connect(function()
 	localPlayer:SetAttribute("CamShakeEnabled", localPlayer:GetAttribute("CamShakeEnabled") == false)
 end)
 
+-- Graphics Quality Selector
+local gfxLabel = Instance.new("TextLabel")
+gfxLabel.Position = UDim2.fromOffset(28, 162); gfxLabel.Size = UDim2.fromOffset(412, 22)
+gfxLabel.BackgroundTransparency = 1; gfxLabel.Font = Enum.Font.GothamBold; gfxLabel.TextSize = 12
+gfxLabel.TextXAlignment = Enum.TextXAlignment.Left; gfxLabel.TextColor3 = Color3.fromRGB(255, 224, 122)
+gfxLabel.Text = "CHẤT LƯỢNG ĐỒ HỌA & ÁNH SÁNG"; gfxLabel.ZIndex = 31; gfxLabel.Parent = setModal
+
+local GFX_DESCS: { [string]: string } = {
+	["Thấp"] = "Tăng FPS tối đa — tắt bóng đổ, mây, tia nắng & bloom",
+	["Trung bình"] = "Cân bằng mượt — bật bóng đổ & đèn lồng (tắt tia nắng)",
+	["Cao"] = "Đẹp chân thật — bóng mềm, phản xạ PBR, tia nắng & mây 3D",
+	["Rất cao"] = "Siêu nét điện ảnh — tăng bloom, độ sâu trường ảnh & mây dày",
+}
+local GFX_OPTIONS = {
+	{ id = "Thấp", label = "Thấp", col = Color3.fromRGB(148, 163, 184) },
+	{ id = "Trung bình", label = "Trung bình", col = Color3.fromRGB(56, 189, 248) },
+	{ id = "Cao", label = "Cao", col = Color3.fromRGB(52, 211, 153) },
+	{ id = "Rất cao", label = "Rất cao", col = Color3.fromRGB(251, 191, 36) },
+}
+local gfxBtns: { [string]: TextButton } = {}
+for i, opt in ipairs(GFX_OPTIONS) do
+	local b = Instance.new("TextButton")
+	b.Name = "GfxBtn_" .. tostring(i)
+	b.Position = UDim2.fromOffset(28 + (i - 1) * 105, 188)
+	b.Size = UDim2.fromOffset(97, 38)
+	b.BackgroundColor3 = Color3.fromRGB(44, 50, 64)
+	b.Font = Enum.Font.GothamBold; b.TextSize = 12; b.TextColor3 = Color3.fromRGB(238, 242, 252)
+	b.Text = opt.label; b.ZIndex = 31; b.Parent = setModal
+	addCorner(b, 9)
+	gfxBtns[opt.id] = b
+	b.Activated:Connect(function()
+		localPlayer:SetAttribute("GraphicsQuality", opt.id)
+	end)
+end
+
+local gfxDescLbl = Instance.new("TextLabel")
+gfxDescLbl.Name = "GraphicsDescLabel"
+gfxDescLbl.Position = UDim2.fromOffset(28, 232); gfxDescLbl.Size = UDim2.fromOffset(412, 22)
+gfxDescLbl.BackgroundTransparency = 1; gfxDescLbl.Font = Enum.Font.GothamMedium; gfxDescLbl.TextSize = 11
+gfxDescLbl.TextXAlignment = Enum.TextXAlignment.Left; gfxDescLbl.TextColor3 = Color3.fromRGB(196, 208, 228)
+gfxDescLbl.Text = GFX_DESCS["Cao"]; gfxDescLbl.ZIndex = 31; gfxDescLbl.Parent = setModal
+
+-- Time-of-Day / Lighting Mood Selector
+local todLabel = Instance.new("TextLabel")
+todLabel.Position = UDim2.fromOffset(28, 266); todLabel.Size = UDim2.fromOffset(412, 22)
+todLabel.BackgroundTransparency = 1; todLabel.Font = Enum.Font.GothamBold; todLabel.TextSize = 12
+todLabel.TextXAlignment = Enum.TextXAlignment.Left; todLabel.TextColor3 = Color3.fromRGB(255, 224, 122)
+todLabel.Text = "BẦU KHÔNG KHÍ / THỜI GIAN"; todLabel.ZIndex = 31; todLabel.Parent = setModal
+
+local TOD_OPTIONS = {
+	{ id = "Chiều vàng", label = "Chiều vàng", col = Color3.fromRGB(251, 146, 60) },
+	{ id = "Ban ngày", label = "Ban ngày", col = Color3.fromRGB(96, 165, 250) },
+	{ id = "Buổi tối", label = "Buổi tối", col = Color3.fromRGB(167, 139, 250) },
+}
+local todBtns: { [string]: TextButton } = {}
+for i, opt in ipairs(TOD_OPTIONS) do
+	local b = Instance.new("TextButton")
+	b.Name = "TodBtn_" .. tostring(i)
+	b.Position = UDim2.fromOffset(28 + (i - 1) * 140, 292)
+	b.Size = UDim2.fromOffset(132, 38)
+	b.BackgroundColor3 = Color3.fromRGB(44, 50, 64)
+	b.Font = Enum.Font.GothamBold; b.TextSize = 12; b.TextColor3 = Color3.fromRGB(238, 242, 252)
+	b.Text = opt.label; b.ZIndex = 31; b.Parent = setModal
+	addCorner(b, 9)
+	todBtns[opt.id] = b
+	b.Activated:Connect(function()
+		localPlayer:SetAttribute("TimeOfDayPreset", opt.id)
+	end)
+end
+
 local sClose = Instance.new("TextButton")
 sClose.AnchorPoint = Vector2.new(0.5, 1); sClose.Position = UDim2.new(0.5, 0, 1, -20)
-sClose.Size = UDim2.fromOffset(180, 40); sClose.BackgroundColor3 = Color3.fromRGB(56, 132, 228)
+sClose.Size = UDim2.fromOffset(190, 42); sClose.BackgroundColor3 = Color3.fromRGB(56, 132, 228)
 sClose.Font = Enum.Font.GothamBlack; sClose.TextSize = 14; sClose.TextColor3 = Color3.new(1, 1, 1)
 sClose.Text = "ĐÓNG"; sClose.ZIndex = 31; sClose.Parent = setModal; addCorner(sClose, 10)
 sClose.Activated:Connect(function() setModal.Visible = false end)
@@ -423,6 +495,31 @@ RunService.RenderStepped:Connect(function()
 	local shakeOn = localPlayer:GetAttribute("CamShakeEnabled") ~= false
 	shakeBtn.Text = if shakeOn then "Rung camera va chạm: BẬT" else "Rung camera va chạm: TẮT"
 	shakeBtn.BackgroundColor3 = if shakeOn then Color3.fromRGB(34, 178, 86) else Color3.fromRGB(190, 54, 54)
+
+	local curGfx = tostring(localPlayer:GetAttribute("GraphicsQuality") or "Cao")
+	for _, opt in ipairs(GFX_OPTIONS) do
+		local b = gfxBtns[opt.id]
+		if curGfx == opt.id then
+			b.BackgroundColor3 = opt.col
+			b.TextColor3 = Color3.fromRGB(16, 20, 28)
+		else
+			b.BackgroundColor3 = Color3.fromRGB(44, 50, 64)
+			b.TextColor3 = Color3.fromRGB(238, 242, 252)
+		end
+	end
+	gfxDescLbl.Text = GFX_DESCS[curGfx] or GFX_DESCS["Cao"]
+
+	local curTod = tostring(localPlayer:GetAttribute("TimeOfDayPreset") or "Chiều vàng")
+	for _, opt in ipairs(TOD_OPTIONS) do
+		local b = todBtns[opt.id]
+		if curTod == opt.id then
+			b.BackgroundColor3 = opt.col
+			b.TextColor3 = Color3.fromRGB(16, 20, 28)
+		else
+			b.BackgroundColor3 = Color3.fromRGB(44, 50, 64)
+			b.TextColor3 = Color3.fromRGB(238, 242, 252)
+		end
+	end
 
 	statsLbl.Text = string.format("Thưởng: %dđ  •  Đơn giao: %d", totalEarned, totalOrders)
 end)

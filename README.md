@@ -25,7 +25,10 @@ Khi vào game, màn hình Menu hiện trên nền **camera 3D xoay trực tiếp
 - **Nút `CHƠI NGAY!`:** Vào thẳng gameplay đúng vai trò và món đã chọn.
 - **5 thẻ món giao hàng trực quan:** Hiển thị mô tả vật lý ngắn, số sao độ khó (`★`), và hệ số thưởng (`x1.0`–`x2.0`).
 - **Hộp thoại `HƯỚNG DẪN`:** Tóm tắt đầy đủ phím điều khiển cho Tài xế, Phụ xe và chế độ chung.
-- **Hộp thoại `CÀI ĐẶT`:** Bật/tắt trực tiếp **Âm thanh hiệu ứng (SFX)** (`SfxMuted`) và **Rung camera va chạm** (`CamShakeEnabled`).
+- **Hộp thoại `CÀI ĐẶT`:**
+  - Bật/tắt **Âm thanh hiệu ứng (SFX)** (`SfxMuted`) và **Rung camera va chạm** (`CamShakeEnabled`).
+  - **Chất lượng đồ họa & ánh sáng (`GraphicsQuality`):** `Thấp` (tối ưu FPS) / `Trung bình` / `Cao` (mặc định — bóng mềm, phản xạ PBR, tia nắng & mây 3D) / `Rất cao` (siêu nét điện ảnh — bloom, độ sâu trường ảnh & mây dày).
+  - **Bầu không khí / thời gian (`TimeOfDayPreset`):** `Chiều vàng` (Golden Hour) / `Ban ngày` / `Buổi tối` (đèn lồng ấm + đèn pha xe sáng mạnh + sao đêm).
 - **Thanh `Thưởng • Đơn giao`:** Theo dõi tiền thưởng và số đơn đã hoàn thành trong phiên.
 - **Mở lại Menu bất cứ lúc nào:** Nhấn **`P`** hoặc bấm nút **`[P] MENU`** góc trên bên trái.
 
@@ -81,6 +84,7 @@ Spill-Steer-Co-op-Delivery/
 │       ├── BowlVisuals.client.luau         # Hoạt ảnh nghiêng khay 3D, mực nước lèo, khói nóng, bắn nước
 │       ├── DriverHUD.client.luau           # HUD Tài xế (NO minimap/marker) + mũi tên/banner callout nhấp nháy
 │       ├── FirstPersonRig.client.luau      # Góc nhìn thứ nhất 2 tay (cầm món + ĐT GPS 3D / tay lái Cub)
+│       ├── GraphicsController.client.luau  # Áp dụng 4 mức đồ họa & 3 bầu không khí ánh sáng trực tiếp
 │       ├── InputSetup.client.luau          # Input Action System (InputContext/InputAction) + Q/E/Mouse/Tab
 │       ├── MainMenu.client.luau            # Menu chính, camera xoay 3D, chọn vai/món, hướng dẫn & cài đặt
 │       ├── PassengerHUD.client.luau        # HUD Phụ xe, cân bằng khay, Smartphone Minimap, Modal 1–5 sao
