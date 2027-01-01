@@ -323,9 +323,17 @@ local function shouldShowDriverHud(): boolean
 end
 
 RunService.RenderStepped:Connect(function()
-	local visible = shouldShowDriverHud()
+	local menuOpen = localPlayer:GetAttribute("MenuOpen") == true
+	local visible = (not menuOpen) and shouldShowDriverHud()
 	dash.Visible = visible
-	statusBar.Visible = true -- compact order phase header visible for everyone
+	statusBar.Visible = not menuOpen
+	if menuOpen then
+		actionBtn.Visible = false
+		calloutBanner.Visible = false
+		leftFlashArrow.Visible = false
+		rightFlashArrow.Visible = false
+		return
+	end -- compact order phase header visible for everyone
 
 	local spd = (bike:GetAttribute(NetContract.BikeAttributes.CurrentSpeed) or 0) :: number
 	speedLabel.Text = string.format("%.0f", spd)

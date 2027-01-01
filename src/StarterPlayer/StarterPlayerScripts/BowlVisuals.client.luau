@@ -229,7 +229,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 		local targetFov = if seated then (70 + math.clamp(speed / GameConfig.MAX_SPEED, 0, 1) * 12) else 70
 		cam.FieldOfView += (targetFov - cam.FieldOfView) * math.min(1, cDt * 6)
 
-		if camShake > 0.01 and seated then
+		if camShake > 0.01 and seated and (localPlayer:GetAttribute("CamShakeEnabled") ~= false) then
 			local mag = camShake * camShake * 0.65
 			cam.CFrame = cam.CFrame * CFrame.new((math.random() - 0.5) * mag, (math.random() - 0.5) * mag, 0)
 			camShake = math.max(0, camShake - cDt * 2.6)

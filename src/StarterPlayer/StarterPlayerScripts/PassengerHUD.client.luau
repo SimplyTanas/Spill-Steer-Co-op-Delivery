@@ -617,8 +617,13 @@ local function shouldShowPassengerHud(): boolean
 end
 
 RunService.RenderStepped:Connect(function()
-	local show = shouldShowPassengerHud()
+	local menuOpen = localPlayer:GetAttribute("MenuOpen") == true
+	local show = (not menuOpen) and shouldShowPassengerHud()
 	passRoot.Visible = show
+	if menuOpen then
+		phoneFrame.Visible = false
+		return
+	end
 
 	local tilt = (bike:GetAttribute(NetContract.BikeAttributes.TrayTilt) or 0) :: number
 	local sloshX = (bike:GetAttribute("SloshX") or tilt) :: number

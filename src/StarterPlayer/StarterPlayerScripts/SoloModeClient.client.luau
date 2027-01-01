@@ -121,14 +121,32 @@ for i, did in ipairs(DishCatalog.ORDER) do
 	end)
 end
 
+local menuBtn = Instance.new("TextButton")
+menuBtn.Name = "OpenMenuButton"
+menuBtn.Position = UDim2.fromOffset(14, 80)
+menuBtn.Size = UDim2.fromOffset(88, 26)
+menuBtn.BackgroundColor3 = Color3.fromRGB(36, 42, 56)
+menuBtn.Font = Enum.Font.GothamBold
+menuBtn.TextSize = 11
+menuBtn.TextColor3 = Color3.fromRGB(255, 232, 142)
+menuBtn.Text = "[P] MENU"
+menuBtn.Parent = gui
+addCorner(menuBtn, 7)
+addStroke(menuBtn, Color3.fromRGB(245, 198, 72), 1.5)
+menuBtn.Activated:Connect(function()
+	localPlayer:SetAttribute("MenuOpen", true)
+end)
+
 RunService.RenderStepped:Connect(function()
+	local menuOpen = localPlayer:GetAttribute("MenuOpen") == true
 	local solo = gameState:GetAttribute(NetContract.GameStateAttributes.SoloModeActive) == true
-	panel.Visible = solo
+	panel.Visible = solo and not menuOpen
+	menuBtn.Visible = not menuOpen
 	local mode = (localPlayer:GetAttribute("SoloViewMode") or "PassengerFP") :: string
 	viewBtn.Text = MODE_TEXT[mode] or MODE_TEXT.PassengerFP
 
 	local phase = gameState:GetAttribute(NetContract.GameStateAttributes.OrderPhase)
-	dishBar.Visible = solo or phase ~= NetContract.OrderPhase.InTransit
+	dishBar.Visible = (not menuOpen) and (solo or phase ~= NetContract.OrderPhase.InTransit)
 	local curDish = (bike:GetAttribute("CurrentDishId") or gameState:GetAttribute("CurrentDishId") or "PHO") :: string
 	local spec = DishCatalog.get(curDish)
 	dishHeader.Text = string.format(

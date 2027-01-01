@@ -18,10 +18,22 @@ Bản prototype test nhanh tính năng trong **Roblox Studio** cho game giao hà
    - Nhấn **`GIAO ĐƠN TIẾP THEO`** để reset xe + làm đầy lại tô Phở và chạy lượt mới.
 3. Để test **2 người co-op thật**: trong Studio chọn tab **Test** → **Clients and Servers** → `2 Players` → **Start**.
 
+## Giao diện Menu Chính (`MainMenu.client.luau`)
+
+Khi vào game, màn hình Menu hiện trên nền **camera 3D xoay trực tiếp** quanh xe máy Cub và bảng hiệu **QUÁN PHỞ GIA TRUYỀN**:
+- **Chọn vai trò bắt đầu:** `Phụ Xe (Góc 1 • Món+ĐT)`, `Tài Xế (Góc 1 • Mù Map)`, hoặc `Solo Cả 2 (Góc nhìn 3)`.
+- **Nút `CHƠI NGAY!`:** Vào thẳng gameplay đúng vai trò và món đã chọn.
+- **5 thẻ món giao hàng trực quan:** Hiển thị mô tả vật lý ngắn, số sao độ khó (`★`), và hệ số thưởng (`x1.0`–`x2.0`).
+- **Hộp thoại `HƯỚNG DẪN`:** Tóm tắt đầy đủ phím điều khiển cho Tài xế, Phụ xe và chế độ chung.
+- **Hộp thoại `CÀI ĐẶT`:** Bật/tắt trực tiếp **Âm thanh hiệu ứng (SFX)** (`SfxMuted`) và **Rung camera va chạm** (`CamShakeEnabled`).
+- **Thanh `Thưởng • Đơn giao`:** Theo dõi tiền thưởng và số đơn đã hoàn thành trong phiên.
+- **Mở lại Menu bất cứ lúc nào:** Nhấn **`P`** hoặc bấm nút **`[P] MENU`** góc trên bên trái.
+
 ## Bảng điều khiển
 
 | Phím / Thao tác | Vai trò | Chức năng |
 |---|---|---|
+| `P` (hoặc nút `[P] MENU`) | Chung | Mở / đóng Menu chính (chọn vai trò, chọn món, hướng dẫn, cài đặt) |
 | `W` / `A` / `S` / `D` | Tài xế | Tăng ga, bẻ lái, phanh / lùi xe |
 | `H` (hoặc nút `CÒI [H]`) | Tài xế | Bấm còi 3D (`AudioEmitter`) |
 | `R` (hoặc nút `DỰNG XE [R]`) | Tài xế / Phụ xe | Dựng lại xe nếu bị lật (không reset Phở/giờ) |
@@ -52,6 +64,7 @@ Spill-Steer-Co-op-Delivery/
 ├── src/
 │   ├── ReplicatedStorage/
 │   │   ├── Shared/
+│   │   │   ├── DishCatalog.luau       # Cấu hình 5 món ăn, độ khó rơi, hệ số thưởng
 │   │   │   ├── GameConfig.luau        # Hằng số vật lý, callouts tiếng Việt, audio IDs miễn phí
 │   │   │   ├── NetContract.luau       # RemoteEvents, Attributes, Enum dùng chung
 │   │   │   ├── PhoPhysics.luau        # Toán học sóng sánh/đổ nước lèo, nguội nhiệt, phạt mở ĐT
@@ -66,10 +79,12 @@ Spill-Steer-Co-op-Delivery/
 │   └── StarterPlayer/StarterPlayerScripts/
 │       ├── AudioClient.luau                # Audio API hiện đại (AudioPlayer -> Wire -> AudioDeviceOutput)
 │       ├── BowlVisuals.client.luau         # Hoạt ảnh nghiêng khay 3D, mực nước lèo, khói nóng, bắn nước
-│       ├── InputSetup.client.luau          # Input Action System (InputContext/InputAction) + Q/E/Mouse/Tab
 │       ├── DriverHUD.client.luau           # HUD Tài xế (NO minimap/marker) + mũi tên/banner callout nhấp nháy
+│       ├── FirstPersonRig.client.luau      # Góc nhìn thứ nhất 2 tay (cầm món + ĐT GPS 3D / tay lái Cub)
+│       ├── InputSetup.client.luau          # Input Action System (InputContext/InputAction) + Q/E/Mouse/Tab
+│       ├── MainMenu.client.luau            # Menu chính, camera xoay 3D, chọn vai/món, hướng dẫn & cài đặt
 │       ├── PassengerHUD.client.luau        # HUD Phụ xe, cân bằng khay, Smartphone Minimap, Modal 1–5 sao
-│       └── SoloModeClient.client.luau      # Thanh chuyển góc nhìn chế độ Solo Test
+│       └── SoloModeClient.client.luau      # Thanh chuyển góc nhìn, chọn 5 món & nút [P] MENU
 └── tests/e2e/                              # Bộ kịch bản test E2E (Tiers 1, 3, 4 & runner)
 ```
 

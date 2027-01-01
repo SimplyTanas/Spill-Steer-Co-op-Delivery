@@ -356,6 +356,16 @@ RunService:BindToRenderStep("SpillSteerFirstPerson", Enum.RenderPriority.Camera.
 	if drvVM.Parent ~= camera then drvVM.Parent = camera end
 
 	local mode = getActiveViewMode()
+	local menuOpen = localPlayer:GetAttribute("MenuOpen") == true
+	if menuOpen then
+		-- Hide FP viewmodels while MainMenu displays the live cinematic 3D alley camera
+		setModelVisible(passVM, false)
+		setModelVisible(drvVM, false)
+		sgui.Enabled = false
+		setLocalCharHidden(false)
+		lastViewMode = "Menu"
+		return
+	end
 	local isPassFP = (mode == "PassengerFP" or mode == "Passenger")
 	local isDrvFP = (mode == "DriverFP" or mode == "Driver")
 

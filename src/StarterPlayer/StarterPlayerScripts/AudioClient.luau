@@ -68,6 +68,10 @@ local function ensureGraph()
 end
 
 function AudioClient.Play(key: string)
+	local Players = game:GetService("Players")
+	if Players.LocalPlayer and Players.LocalPlayer:GetAttribute("SfxMuted") == true then
+		return
+	end
 	ensureGraph()
 	local ap = players[key]
 	if not ap then
